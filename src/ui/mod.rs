@@ -16,21 +16,24 @@ mod icons;
 mod pin;
 mod ripple;
 mod settings;
+mod stage;
 mod task_list;
 #[cfg(test)]
 mod tests;
 mod text_input;
+mod title;
 mod titlebar;
 mod week_strip;
 mod widgets;
+mod xhot;
 
 use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Context, FocusHandle, KeyBinding, Menu, MenuItem, OsAction, Pixels, ScrollHandle,
-    TitlebarOptions, Window, WindowAppearance, WindowBounds, WindowOptions, actions, div, point,
-    prelude::*, px, size,
+    App, Bounds, Context, FocusHandle, KeyBinding, Menu, MenuItem, MouseButton, OsAction, Pixels,
+    ScrollHandle, TitlebarOptions, Window, WindowAppearance, WindowBounds, WindowOptions, actions,
+    div, point, prelude::*, px, size,
 };
 use jiff::civil::Date;
 
@@ -140,6 +143,7 @@ pub struct TodoApp {
     focus: FocusHandle,
     list: ScrollHandle,
     pending_frame: Option<gpui::Task<()>>,
+    stage: stage::Stage,
 }
 
 impl TodoApp {
@@ -168,7 +172,9 @@ impl TodoApp {
             focus: cx.focus_handle(),
             list: ScrollHandle::new(),
             pending_frame: None,
+            stage: stage::Stage::new(window.viewport_size()),
         };
+        this.start_stage(window, cx);
         window.focus(&this.focus, cx);
         if settings.pinned && !pin::set(window, true) {
             eprintln!("窗口置顶失败");
@@ -231,6 +237,8 @@ impl TodoApp {
         let lang = settings.lang.unwrap_or(self.lang);
         if lang != self.lang {
             self.lang = lang;
+            let done = self.done_letters();
+            self.stage.scene.change_language(lang, done);
             set_menus(lang, cx);
         }
         self.settings = settings;
@@ -253,6 +261,13 @@ impl TodoApp {
     fn select(&mut self, date: Date, cx: &mut Context<Self>) {
         if self.selected != date {
             self.selected = date;
+            {
+                // 动画不跟到别的日期：没松手的字立刻落下，没归位的淡出。
+                let mut rows = self.stage.rows.borrow_mut();
+                self.stage.scene.leave_list(&rows);
+                rows.clear();
+            }
+            self.hide_undo();
             self.leaving.clear();
             self.list.set_offset(point(px(0.), px(0.)));
             cx.notify();
@@ -286,7 +301,8 @@ impl TodoApp {
 }
 
 impl Render for TodoApp {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.tick_stage(window);
         let theme = self.theme;
         div()
             .size_full()
@@ -306,6 +322,8 @@ impl Render for TodoApp {
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
                 this.close_settings(window, cx);
             }))
+            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .child(self.render_titlebar(cx))
             .child(self.render_week(cx))
             .child(self.render_heading(cx))
@@ -319,6 +337,8 @@ impl Render for TodoApp {
                     .child(notice)
             }))
             .child(self.render_tasks(cx))
+            .child(self.render_stage())
+            .children(self.render_undo(window, cx))
             .children(self.render_settings(cx))
     }
 }

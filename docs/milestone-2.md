@@ -36,3 +36,5 @@ Windows 为 `%APPDATA%\xhot-todo\data.json`。开发时可用环境变量 `XHOT_
 ## 留到里程碑 3
 
 完成与撤销的动画、文字山、山顶的 XHot 和它头顶的撤销按钮、圆环过渡、已完成标题里 emoji 变淡。
+
+以上已完成，见 [里程碑 3](milestone-3.md)。

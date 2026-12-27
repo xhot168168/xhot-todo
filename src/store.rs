@@ -119,6 +119,18 @@ impl Store {
         self.data.tasks.iter().filter(move |task| task.date == date)
     }
 
+    /// 所有日期的任务。
+    pub fn tasks(&self) -> impl Iterator<Item = &Task> {
+        self.data.tasks.iter()
+    }
+
+    /// 某天最近完成的一条。
+    pub fn latest_done(&self, date: Date) -> Option<&Task> {
+        self.tasks_on(date)
+            .filter(|task| task.is_done())
+            .max_by_key(|task| task.done_at)
+    }
+
     /// 某天的（已完成，总数）。
     pub fn progress(&self, date: Date) -> (usize, usize) {
         self.tasks_on(date).fold((0, 0), |(done, total), task| {

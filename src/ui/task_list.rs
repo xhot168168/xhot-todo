@@ -9,6 +9,7 @@ use gpui::{
 use jiff::civil::Date;
 
 use super::text_input::{InputEvent, TextInput};
+use super::title::{Layer, Title};
 use super::widgets::{icon, icon_button, pressable};
 use super::{TodoApp, icons};
 use crate::store::{MAX_TITLE, Task};
@@ -50,6 +51,7 @@ impl TodoApp {
             .find(|task| task.id == id && !task.is_done())
             .map(|task| task.title.clone());
         if let Some(title) = title {
+            self.stage.scene.forget(id);
             self.open_editor(Target::Existing(id), &title, window, cx);
         }
     }
@@ -82,7 +84,7 @@ impl TodoApp {
         let Some(editor) = &self.editor else { return };
         let input = editor.input.clone();
         if let Target::New(date) = editor.target
-            && self.store.add(date, input.read(cx).text()).is_some()
+            && self.add(date, input.read(cx).text())
         {
             input.update(cx, |input, cx| input.set_text("", cx));
             self.list.scroll_to_bottom();
@@ -90,6 +92,11 @@ impl TodoApp {
             return;
         }
         self.finish_editor(window, cx);
+    }
+
+    fn add(&mut self, date: Date, title: &str) -> bool {
+        self.shift_ring(date);
+        self.store.add(date, title).is_some()
     }
 
     /// 保存已写的内容并关闭输入框。点到别处时也走这里，写了一半的字不会丢。
@@ -109,7 +116,7 @@ impl TodoApp {
             let text = editor.input.read(cx).text();
             match editor.target {
                 Target::New(date) => {
-                    self.store.add(date, text);
+                    self.add(date, text);
                 }
                 Target::Existing(id) => self.store.rename(id, text),
             }
@@ -117,14 +124,31 @@ impl TodoApp {
     }
 
     pub(super) fn toggle_done(&mut self, id: u64, done: bool, cx: &mut Context<Self>) {
+        let Some(task) = self.store.tasks().find(|task| task.id == id) else {
+            return;
+        };
+        let (title, date) = (task.title.clone(), task.date);
+        self.shift_ring(date);
         self.store.set_done(id, done);
+        if done {
+            self.stage.scene.complete(id, &title);
+            self.stage.xhot.smile();
+            self.offer_undo(cx);
+        } else {
+            self.stage.scene.undo(id, &title);
+        }
         cx.notify();
     }
 
-    fn delete(&mut self, id: u64, cx: &mut Context<Self>) {
+    pub(super) fn delete(&mut self, id: u64, cx: &mut Context<Self>) {
+        let date = self.store.tasks().find(|t| t.id == id).map(|t| t.date);
+        if let Some(date) = date {
+            self.shift_ring(date);
+        }
         let Some(task) = self.store.remove(id) else {
             return;
         };
+        self.stage.scene.forget(id);
         self.leaving.push(task);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(FADE).await;
@@ -172,7 +196,9 @@ impl TodoApp {
             .overflow_y_scroll()
             .track_scroll(&self.list)
             .px(px(12.))
-            .pb(px(12.))
+            // 滚到底时，最后一行不被 XHot 头顶的撤销按钮挡住。
+            .pb(px(38.))
+            .mb(px(self.stage.reserve()))
             .children(rows)
             .when(empty, |list| {
                 list.child(
@@ -193,6 +219,7 @@ impl TodoApp {
         let (id, done) = (task.id, task.is_done());
         pressable(("task", id), 10., theme)
             .group(GROUP)
+            .aria_label(task.title.clone())
             .cursor_default()
             .h(px(ROW))
             .flex()
@@ -212,7 +239,7 @@ impl TodoApp {
                     .justify_center()
                     .cursor_pointer()
                     .child(super::ripple::ripple("ripple", px(15.), theme.accent))
-                    .child(self.render_circle(done))
+                    .child(self.render_circle(done || self.stage.scene.is_task_returning(id)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.toggle_done(id, !done, cx);
@@ -245,18 +272,37 @@ impl TodoApp {
     }
 
     fn render_title(&self, task: &Task) -> impl IntoElement + use<> {
-        let color = if task.is_done() {
-            self.theme.done
-        } else {
-            self.theme.text
+        let color = |lit| {
+            if lit {
+                self.theme.text
+            } else {
+                self.theme.done
+            }
         };
-        div()
-            .flex_1()
-            .min_w_0()
-            .pl(px(4.))
-            .truncate()
-            .text_color(color)
-            .child(task.title.clone())
+        let done = task.is_done();
+        let letters = self.stage.scene.visible_letters(task.id);
+        let colors: Vec<_> = letters.as_ref().map_or_else(
+            || vec![color(!done)],
+            |l| l.iter().copied().map(color).collect(),
+        );
+        // emoji 不掉落，跟着其他字一起变淡。
+        let faded = letters.map_or(done, |letters| letters.iter().any(|lit| !lit));
+        let layer = |layer| Title {
+            task: task.id,
+            text: task.title.clone().into(),
+            layer,
+            colors: colors.clone(),
+            rows: self.stage.rows.clone(),
+        };
+        div().flex_1().min_w_0().pl(px(4.)).child(
+            div().relative().child(layer(Layer::Text)).child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .opacity(if faded { 0.45 } else { 1. })
+                    .child(layer(Layer::Emoji)),
+            ),
+        )
     }
 
     fn render_circle(&self, done: bool) -> impl IntoElement + use<> {

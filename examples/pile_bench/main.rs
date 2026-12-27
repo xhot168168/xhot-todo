@@ -96,7 +96,7 @@ impl Spike {
             glyphs: Vec::new(),
             glyph_ids: HashMap::new(),
             names: Vec::new(),
-            pile: Pile::new(WIDTH, HEIGHT),
+            pile: Pile::new(WIDTH),
             hanging: Vec::new(),
             drops: Vec::new(),
             next_task: 0,
@@ -133,17 +133,23 @@ impl Spike {
         let scale = FONT_SIZE * PILE_SCALE;
         let id = self.drops.len();
         self.drops.push((glyph, Instant::now()));
-        self.pile.push(NewLetter {
-            glyph: id,
-            center,
-            // 标点太薄会卡进缝里抖动，给碰撞盒一个下限。
-            size: (
-                (shape.width * scale).max(2.5),
-                (shape.height * scale).max(2.5),
-            ),
-            velocity,
-            spin,
-        });
+        self.pile.push(
+            NewLetter {
+                glyph: id,
+                owner: None,
+                // 物理的地面在 y = 0，对应窗口底边。
+                center: (center.0, center.1 - HEIGHT),
+                angle: 0.,
+                // 标点太薄会卡进缝里抖动，给碰撞盒一个下限。
+                size: (
+                    (shape.width * scale).max(2.5),
+                    (shape.height * scale).max(2.5),
+                ),
+                velocity,
+                spin,
+            },
+            true,
+        );
     }
 
     /// 从中间上方倒下 600 个字。
@@ -220,7 +226,7 @@ impl Spike {
                         self.pile.len(),
                         since.elapsed().as_secs_f32(),
                         self.pile.is_settled(),
-                        HEIGHT - self.pile.top().unwrap_or(HEIGHT)
+                        self.pile.peak(14.).1
                     );
                     self.paint.borrow_mut().clear();
                     self.complete_task();
@@ -359,7 +365,7 @@ impl Render for Spike {
                 let t = ((now - at).as_secs_f32() / SHRINK.as_secs_f32()).min(1.);
                 sprite(
                     glyph,
-                    letter.center,
+                    (letter.center.0, letter.center.1 + HEIGHT),
                     letter.angle,
                     1. + (PILE_SCALE - 1.) * t,
                 )

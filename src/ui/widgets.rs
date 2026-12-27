@@ -62,17 +62,16 @@ pub fn icon_button(
         .child(icon(data, 16., color))
 }
 
-/// 当天完成度。没有任务时是一个灰点。
-pub fn progress_ring(done: usize, total: usize, theme: &Theme) -> impl IntoElement + use<> {
+/// 当天完成度和颜色。没有任务时是一个灰点。
+pub fn progress_ring(ring: Option<(f32, Hsla)>, theme: &Theme) -> impl IntoElement + use<> {
     const SIDE: f32 = 20.;
     const STROKE: f32 = 3.;
-    let color = theme.ring_color(done, total);
     let dot = theme.secondary.opacity(0.35);
     canvas(
         |_, _, _| {},
         move |bounds, (), window, _| {
             let center = bounds.center();
-            if total == 0 {
+            let Some((share, color)) = ring else {
                 // 边长取偶数，普通屏上才落在整像素。
                 let side = px(6.);
                 let at = center - point(side / 2., side / 2.);
@@ -80,18 +79,11 @@ pub fn progress_ring(done: usize, total: usize, theme: &Theme) -> impl IntoEleme
                     fill(Bounds::new(at, size(side, side)), dot).corner_radii(side / 2.),
                 );
                 return;
-            }
+            };
             let radius = (SIDE - STROKE) / 2.;
             paint_arc(center, radius, 1., STROKE, color.opacity(0.22), window);
-            if done > 0 {
-                paint_arc(
-                    center,
-                    radius,
-                    done as f32 / total as f32,
-                    STROKE,
-                    color,
-                    window,
-                );
+            if share > 0. {
+                paint_arc(center, radius, share, STROKE, color, window);
             }
         },
     )

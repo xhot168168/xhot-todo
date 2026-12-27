@@ -18,7 +18,6 @@ impl TodoApp {
                 }))
         };
         let days = week::days(self.selected).map(|date| {
-            let (done, total) = self.store.progress(date);
             let selected = date == self.selected;
             let today = date == self.today;
             let label = if selected {
@@ -56,7 +55,7 @@ impl TodoApp {
                         .font_weight(weight)
                         .child(self.lang.weekday(date)),
                 )
-                .child(progress_ring(done, total, theme))
+                .child(progress_ring(self.ring(date), theme))
                 .child(
                     div()
                         .text_color(number)

@@ -20,6 +20,8 @@ pub const PREVIOUS: &str = icon!(r#"<path d="M14.5 6 8.5 12l6 6"/>"#);
 pub const NEXT: &str = icon!(r#"<path d="m9.5 6 6 6-6 6"/>"#);
 pub const CLOSE: &str = icon!(r#"<path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/>"#);
 pub const CHECK: &str = icon!(r#"<path stroke-width="3.4" d="m5.5 12.6 4.4 4.4 8.6-9.6"/>"#);
+pub const UNDO: &str =
+    icon!(r#"<path d="M8.5 4.5 4.5 8.5l4 4M4.5 8.5H14a5.5 5.5 0 0 1 0 11H8.5"/>"#);
 #[cfg(not(target_os = "macos"))]
 pub const MINIMIZE: &str = icon!(r#"<path d="M5.5 12h13"/>"#);
 #[cfg(not(target_os = "macos"))]

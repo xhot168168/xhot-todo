@@ -145,11 +145,11 @@ impl Theme {
         }
     }
 
-    /// 完成 `done` 件、共 `total` 件时圆环的颜色。
-    pub fn ring_color(&self, done: usize, total: usize) -> Hsla {
-        if done * 3 < total {
+    /// 完成度为 `share` 时圆环的颜色。
+    pub fn ring_color(&self, share: f32) -> Hsla {
+        if share < 1. / 3. {
             self.ring.low
-        } else if done * 3 < total * 2 {
+        } else if share < 2. / 3. {
             self.ring.middle
         } else {
             self.ring.high
@@ -286,7 +286,11 @@ mod tests {
             (2, 3, high),
             (3, 3, high),
         ] {
-            assert_eq!(theme.ring_color(done, total), color, "{done}/{total}");
+            assert_eq!(
+                theme.ring_color(done as f32 / total as f32),
+                color,
+                "{done}/{total}"
+            );
         }
     }
 

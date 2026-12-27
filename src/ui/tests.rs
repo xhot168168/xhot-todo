@@ -177,3 +177,59 @@ fn typing_hex_changes_the_accent(cx: &mut TestAppContext) {
     let (store, _) = Store::open(&it.dir);
     assert_eq!(store.settings().accent, Accent::Custom(0xC2478A));
 }
+
+#[gpui::test]
+fn undo_button_takes_back_the_latest_first(cx: &mut TestAppContext) {
+    let mut it = Fixture::new("undo-latest", Settings::default(), cx);
+    it.update(|app, _, cx| {
+        for i in 0..3 {
+            app.store.add(app.today, &format!("任务{i}"));
+        }
+        for id in [2, 1, 3] {
+            app.toggle_done(id, true, cx);
+            // 完成时间精确到能分出先后。
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    });
+    let done = |it: &Fixture| -> Vec<bool> { it.saved().into_iter().map(|(_, d)| d).collect() };
+    it.update(|app, _, cx| app.undo_latest(cx));
+    assert_eq!(done(&it), [true, true, false]);
+    it.update(|app, _, cx| app.undo_latest(cx));
+    assert_eq!(done(&it), [false, true, false]);
+    it.update(|app, _, cx| app.undo_latest(cx));
+    it.update(|app, _, cx| app.undo_latest(cx));
+    assert_eq!(done(&it), [false, false, false]);
+}
+
+#[gpui::test]
+fn undo_only_touches_the_selected_day(cx: &mut TestAppContext) {
+    let mut it = Fixture::new("undo-day", Settings::default(), cx);
+    it.update(|app, _, cx| {
+        let id = app.store.add(app.today, "今天的").unwrap();
+        app.toggle_done(id, true, cx);
+        app.select(week::shift(app.today, 1), cx);
+        app.undo_latest(cx);
+    });
+    assert_eq!(it.saved(), open(&[("今天的", true)]));
+}
+
+#[gpui::test]
+fn every_animated_change_can_be_drawn(cx: &mut TestAppContext) {
+    let mut it = Fixture::new("animated", Settings::default(), cx);
+    let mut id = 0;
+    it.update(|app, _, _| {
+        let title = "很长的标题 with emoji 🥛 会被截断".repeat(3);
+        id = app.store.add(app.today, &title).unwrap();
+    });
+    it.update(|app, _, cx| app.toggle_done(id, true, cx));
+    it.update(|app, _, cx| app.toggle_done(id, false, cx));
+    it.update(|app, _, cx| app.select(week::shift(app.today, 1), cx));
+    it.update(|app, _, cx| app.select(app.today, cx));
+    let settings = Settings {
+        lang: Some(Lang::En),
+        ..Settings::default()
+    };
+    it.update(|app, _, cx| app.apply(settings, cx));
+    it.update(|app, _, cx| app.delete(id, cx));
+    assert_eq!(it.saved(), []);
+}
