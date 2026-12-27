@@ -1,6 +1,7 @@
 //! 站在山顶的 XHot：动作的推进和绘制。
 //!
-//! 闲下来时循环表演：眨眼、扭头张望、弯腰捡字、把字像撒花一样抛上天。
+//! 闲下来时循环表演：隔一会儿眨眼、扭头张望；隔久一些再边走边弯腰捡字，
+//! 最后把字像撒花一样抛上天。
 //! 每个关节都由弹簧追着目标走，时间表只负责给目标，所以动作衔接自然，
 //! 随时可以打断。
 
@@ -21,6 +22,10 @@ const LIMB: f32 = 2.2;
 pub const HEIGHT: f32 = NECK + 33.;
 
 const WALK_SPEED: f32 = 70.;
+/// 走路时脸侧向前方多少，弧度：只看得清靠前的半张脸。
+const PROFILE: f32 = 1.05;
+/// 出发前提前多久转过脸去。
+const TURN_AHEAD: f32 = 0.2;
 /// 山顶比脚下高出这么多，才值得走过去。
 const WORTH_WALKING: f32 = 14.;
 const BLINK: f32 = 0.26;
@@ -34,23 +39,27 @@ const REACH: f32 = 15.;
 
 /// 张望一会儿，然后开始捡字。
 const PICKING: f32 = 3.2;
-/// 弯一次腰捡字用多久；一共 6 秒。
+/// 边走边捡：先走几步，再弯一次腰。五个来回一共 10 秒。
+const WALK: f32 = 0.8;
 const BEND: f32 = 1.2;
+const LEG: f32 = WALK + BEND;
 const BENDS: usize = 5;
-/// 每次弯腰朝哪边。隔一轮左右对调。
+/// 每次弯腰朝哪边，也是这一段往哪边走。隔一轮左右对调。
 const SIDES: [f32; BENDS] = [1., 1., -1., -1., 1.];
+/// 每段走到离出发点多远的地方，最后回到出发点。
+const STOPS: [f32; BENDS] = [34., 70., 16., -42., 0.];
 /// 弯腰后多久手碰到字，又过多久把字递到另一只手。
 const GRAB: f32 = 0.56;
 const STOW: f32 = 0.95;
 /// 一次捡几个。
 const HANDFUL: usize = 2;
-const TOSS: f32 = PICKING + BEND * BENDS as f32;
+const TOSS: f32 = PICKING + LEG * BENDS as f32;
 /// 下蹲蓄力多久后抛出去。
 const THROW: f32 = 0.42;
 /// 一轮表演到此结束，等字落稳再来一轮。
 const CURTAIN: f32 = TOSS + 2.6;
 /// 眨眼的时刻：转头、换边时眨，像人一样。
-const BLINKS: [f32; 5] = [0.4, 1.68, 2.75, PICKING + BEND * 2., TOSS + 1.7];
+const BLINKS: [f32; 5] = [0.4, 1.68, 2.75, PICKING + LEG * 2., TOSS + 1.7];
 
 macro_rules! head {
     ($body:literal) => {
@@ -161,7 +170,15 @@ fn goal(time: f32, flip: f32) -> Goal {
             holding: true,
             ..Goal::default()
         };
-        return if since < 0.16 {
+        return if since < 0. {
+            Goal {
+                yaw: side * PROFILE,
+                pitch: 0.1,
+                tilt: side * 0.05,
+                bend: side * 0.12,
+                ..picking
+            }
+        } else if since < 0.16 {
             Goal {
                 yaw: side * 0.8,
                 pitch: 0.3,
@@ -177,6 +194,12 @@ fn goal(time: f32, flip: f32) -> Goal {
                 bend: side * 0.95,
                 crouch: 3.2,
                 reach: side,
+                ..picking
+            }
+        } else if since > BEND - TURN_AHEAD && turn + 1 < BENDS {
+            Goal {
+                yaw: SIDES[turn + 1] * flip * PROFILE,
+                pitch: 0.1,
                 ..picking
             }
         } else {
@@ -206,11 +229,11 @@ fn goal(time: f32, flip: f32) -> Goal {
     }
 }
 
-/// 正在弯第几次腰，这次开始了多久。
+/// 正在捡第几回，弯腰开始了多久；还在走路时是负数。
 fn bend_at(time: f32) -> (usize, f32) {
     let since = (time - PICKING).max(0.);
-    let turn = ((since / BEND) as usize).min(BENDS - 1);
-    (turn, since - turn as f32 * BEND)
+    let turn = ((since / LEG) as usize).min(BENDS - 1);
+    (turn, since - turn as f32 * LEG - WALK)
 }
 
 /// 各部位相对脚底的位置，y 向下。
@@ -229,12 +252,18 @@ pub struct Xhot {
     placed: bool,
     x: f32,
     goal: f32,
+    /// 走路的速度。
+    pace: f32,
+    /// 这一轮表演从哪里出发。
+    start: f32,
     /// 脚离地面多高。
     lift: f32,
     lift_speed: f32,
     lean: f32,
     lean_speed: f32,
     stride: f32,
+    /// 迈步的幅度，起步和停下时渐变。
+    gait: f32,
     walking: bool,
     /// 双手举起的程度，0 到 1。
     arms: f32,
@@ -244,6 +273,8 @@ pub struct Xhot {
     smile: f32,
     /// 表演进行到第几秒。
     act: Option<f32>,
+    /// 演到第几秒为止。
+    until: f32,
     /// 演过几轮。
     rounds: u32,
     yaw: Joint,
@@ -275,18 +306,26 @@ impl Xhot {
         self.lift
     }
 
-    /// 开始表演一轮闲时动作。
-    pub fn perform(&mut self) {
+    /// 开始表演闲时动作：眨眼、张望；`work` 时接着去捡字、撒花。
+    pub fn perform(&mut self, work: bool) {
         self.act = Some(0.);
+        self.until = if work { CURTAIN } else { PICKING };
+        self.start = self.x;
     }
 
     pub fn is_performing(&self) -> bool {
         self.act.is_some()
     }
 
+    /// 正在演的这一场包括捡字。
+    pub fn is_working(&self) -> bool {
+        self.is_performing() && self.until == CURTAIN
+    }
+
     /// 用户有动作了：放下手里的字，收起姿势。
     pub fn interrupt(&mut self, scene: &mut Scene) {
         if self.act.take().is_some() {
+            self.goal = self.x;
             scene.let_go();
         }
     }
@@ -302,19 +341,31 @@ impl Xhot {
         if far && !scene.is_active() && self.act.is_none() {
             self.goal = peak.0;
         }
+        if self.act.is_none() {
+            self.pace = WALK_SPEED;
+        }
         self.goal = self.goal.clamp(24., (width - 24.).max(24.));
         let gap = self.goal - self.x;
         self.walking = gap.abs() > 0.5;
         if self.walking {
-            self.x += gap.clamp(-WALK_SPEED * dt, WALK_SPEED * dt);
-            self.stride += dt * 14.;
+            let step = self.pace * dt;
+            self.x += gap.clamp(-step, step);
+            self.stride += (step * 0.2).max(dt * 11.);
+            self.gait = (self.gait + dt / 0.1).min(1.);
         } else {
             self.x = self.goal;
-            self.stride = 0.;
+            self.gait = (self.gait - dt / 0.12).max(0.);
+            if self.gait == 0. {
+                self.stride = 0.;
+            }
         }
 
-        let goal = self.act(dt, scene);
-        self.raising = goal.hands_up || scene.is_returning();
+        let mut goal = self.act(dt, scene);
+        if self.walking {
+            // 不管为什么走，都侧着脸朝前。
+            goal.yaw = gap.signum() * PROFILE;
+        }
+        self.raising = goal.hands_up || scene.is_returning() || scene.is_lifting();
         let arms = if self.raising { 1. } else { 0. };
         self.arms += (arms - self.arms).clamp(-dt / 0.22, dt / 0.16);
         self.blink = (self.blink - dt).max(0.);
@@ -361,7 +412,7 @@ impl Xhot {
         if BLINKS.into_iter().any(passed) {
             self.blink = BLINK;
         }
-        if (0..BENDS).any(|turn| passed(PICKING + turn as f32 * BEND + GRAB)) {
+        if (0..BENDS).any(|turn| passed(PICKING + turn as f32 * LEG + WALK + GRAB)) {
             let hand = self.in_window(self.hand(self.side()), scene.floor());
             for _ in 0..HANDFUL {
                 scene.pick(hand, 22.);
@@ -373,12 +424,18 @@ impl Xhot {
             // 抛的时候跟着蹦一下。
             self.lift_speed += 190.;
         }
-        if now >= CURTAIN {
+        if now >= self.until {
             self.act = None;
-            self.rounds += 1;
+            self.rounds += u32::from(self.until == CURTAIN);
             return Goal::default();
         }
         self.act = Some(now);
+        if (PICKING..TOSS).contains(&now) {
+            let (turn, since) = bend_at(now);
+            self.goal = self.start + STOPS[turn] * self.flip();
+            // 走路的时间固定，远的地方走快些，到了正好弯腰。
+            self.pace = (self.goal - self.x).abs() / (-since - 0.06).max(0.1);
+        }
         goal(now, self.flip())
     }
 
@@ -476,6 +533,7 @@ impl Xhot {
     pub fn is_active(&self) -> bool {
         self.act.is_some()
             || self.walking
+            || self.gait > 0.
             || self.raising
             || self.arms > 0.
             || self.blink > 0.
@@ -585,7 +643,7 @@ impl Xhot {
 
     fn paint_limbs(&self, bones: &Bones, floor: f32, color: Hsla, window: &mut Window) {
         let raised = self.raised();
-        let swing = self.stride.sin() * 3.5;
+        let swing = self.stride.sin() * 3.5 * self.gait;
         let mut lines = vec![vec![bones.neck, bones.hip]];
         for side in [-1., 1.] {
             let foot = (side * (3.8 - swing.abs() * 0.3) + swing * side, 0.);
@@ -743,6 +801,23 @@ mod tests {
     }
 
     #[test]
+    fn raises_hands_while_letters_are_lifted() {
+        let (mut scene, mut xhot) = stage();
+        scene.lift(1, "举起".chars().enumerate(), (190., 400.));
+        for _ in 0..30 {
+            scene.advance(FRAME, &HashMap::new());
+            xhot.update(FRAME, 380., &mut scene);
+        }
+        assert_eq!(xhot.arms, 1.);
+        while scene.is_active() {
+            scene.advance(FRAME, &HashMap::new());
+            xhot.update(FRAME, 380., &mut scene);
+        }
+        rest(&mut scene, &mut xhot);
+        assert_eq!(xhot.arms, 0.);
+    }
+
+    #[test]
     fn eyes_close_and_reopen() {
         let mut xhot = Xhot::default();
         assert_eq!(xhot.openness(), 1.);
@@ -755,20 +830,36 @@ mod tests {
         let (mut scene, mut xhot) = stage();
         let count = scene.letter_count();
         for _ in 0..2 {
-            xhot.perform();
+            xhot.perform(true);
             let (mut most, mut left, mut right) = (0, 0f32, 0f32);
+            let (home, mut near, mut far) = (xhot.x(), f32::MAX, f32::MIN);
             let mut time = 0.;
+            let (mut walked, mut sideways) = (0, 0);
             while xhot.is_performing() {
                 scene.advance(FRAME, &HashMap::new());
+                let before = xhot.x();
                 xhot.update(FRAME, 380., &mut scene);
                 time += FRAME;
+                let step = xhot.x() - before;
+                if step.abs() > 0.3 {
+                    walked += 1;
+                    // 刚起步的几帧还在转头。
+                    sideways += usize::from(xhot.yaw.value * step.signum() > 0.75);
+                }
                 most = most.max(scene.carried_count());
                 left = left.min(xhot.yaw.value);
                 right = right.max(xhot.yaw.value);
+                (near, far) = (near.min(xhot.x()), far.max(xhot.x()));
                 assert_eq!(scene.letter_count() + scene.carried_count(), count);
             }
             assert!((time - CURTAIN).abs() < 0.1);
+            assert!(
+                sideways * 10 >= walked * 9,
+                "走 {walked} 帧，侧脸 {sideways} 帧"
+            );
             assert!(most >= 6, "只捡到 {most} 个");
+            assert!(far - near > 80., "只走了 {near} 到 {far}");
+            assert!((xhot.x() - home).abs() < 1., "应回到出发点");
             assert!(left < -0.6 && right > 0.6, "扭头 {left} 到 {right}");
             assert_eq!(scene.carried_count(), 0);
             while scene.is_active() || xhot.is_active() {
@@ -780,11 +871,28 @@ mod tests {
     }
 
     #[test]
+    fn a_short_performance_only_looks_around() {
+        let (mut scene, mut xhot) = stage();
+        let (x, mut turned, mut time) = (xhot.x(), 0f32, 0.);
+        xhot.perform(false);
+        assert!(!xhot.is_working());
+        while xhot.is_performing() {
+            scene.advance(FRAME, &HashMap::new());
+            xhot.update(FRAME, 380., &mut scene);
+            turned = turned.max(xhot.yaw.value.abs());
+            time += FRAME;
+            assert_eq!((xhot.x(), scene.carried_count()), (x, 0));
+        }
+        assert!(turned > 0.6 && (time - PICKING).abs() < 0.1);
+        rest(&mut scene, &mut xhot);
+    }
+
+    #[test]
     fn interrupting_at_any_moment_returns_every_letter() {
-        for moment in [0.9, 4., 6.5, 8.9, TOSS + 0.2, TOSS + 1.] {
+        for moment in [0.9, 3.6, 4.6, 6.5, 8.9, 11.7, TOSS + 0.2, TOSS + 1.] {
             let (mut scene, mut xhot) = stage();
             let count = scene.letter_count();
-            xhot.perform();
+            xhot.perform(true);
             for _ in 0..(moment / FRAME) as usize {
                 scene.advance(FRAME, &HashMap::new());
                 xhot.update(FRAME, 380., &mut scene);

@@ -2,7 +2,7 @@
 
 use gpui::{Context, FontWeight, MouseButton, Window, WindowControlArea, div, prelude::*, px};
 
-use super::widgets::{icon_button, pressable};
+use super::widgets::{icon, tool};
 use super::{TodoApp, icons, pin};
 use crate::i18n::Lang;
 use crate::store::Settings;
@@ -62,14 +62,12 @@ impl TodoApp {
                     .child(self.render_appearance(cx))
                     .child(self.render_palette_button(cx))
                     .child(
-                        icon_button(
-                            "pin",
-                            icons::PIN,
-                            texts.pin,
-                            on(self.settings.pinned),
-                            theme,
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| this.toggle_pin(window, cx))),
+                        tool("pin", texts.pin, theme)
+                            // 图钉细长，图要大一些才和其他图标一样高。
+                            .child(icon(icons::PIN, 18.5, on(self.settings.pinned)))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.toggle_pin(window, cx)),
+                            ),
                     ),
             );
         #[cfg(not(target_os = "macos"))]
@@ -77,32 +75,15 @@ impl TodoApp {
         bar
     }
 
-    /// 两种语言并排写出，正在用的那个更醒目，点一下换到另一个。
+    /// 只写正在用的语言，点一下换到另一种。
     fn render_language(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
-        let name = |lang: Lang| {
-            let (color, weight) = if lang == self.lang {
-                (theme.text, FontWeight::SEMIBOLD)
-            } else {
-                (theme.secondary, FontWeight::NORMAL)
-            };
-            div()
-                .text_color(color)
-                .font_weight(weight)
-                .child(lang.name())
-        };
-        pressable("language", 7., theme)
-            .h(px(28.))
-            .px(px(7.))
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .text_size(px(12.))
-            .line_height(px(16.))
-            .aria_label(self.texts().language)
-            .child(name(Lang::Zh))
-            .child(div().text_color(theme.secondary).child("/"))
-            .child(name(Lang::En))
+        tool("language", self.texts().language, theme)
+            .text_size(px(14.5))
+            .line_height(px(18.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme.secondary)
+            .child(self.lang.name())
             .on_click(cx.listener(|this, _, _, cx| {
                 let lang = match this.lang {
                     Lang::Zh => Lang::En,
@@ -117,13 +98,7 @@ impl TodoApp {
     }
 
     fn render_appearance(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        pressable("appearance", 7., &self.theme)
-            .size(px(28.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .aria_label(self.texts().appearance)
+        tool("appearance", self.texts().appearance, &self.theme)
             .child(self.sun_moon.render(self.theme.secondary))
             .on_click(cx.listener(|this, _, _, cx| {
                 let appearance = match this.target.appearance {
@@ -174,7 +149,7 @@ impl TodoApp {
                 .justify_center()
                 .window_control_area(area)
                 .hover(move |style| style.bg(hover))
-                .child(super::widgets::icon(data, 14., theme.text))
+                .child(icon(data, 14., theme.text))
                 .into_any_element()
         })
         .collect()

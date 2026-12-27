@@ -7,7 +7,7 @@ use gpui::{
     Transformation, div, ease_out_quint, hsla, point, prelude::*, px, radians, svg,
 };
 
-use super::widgets::{hover_fill, pressable, pressable_on};
+use super::widgets::{hover_fill, pressable_on, tool};
 use super::{TodoApp, titlebar};
 use crate::store::Settings;
 use crate::theme::Accent;
@@ -34,15 +34,9 @@ impl TodoApp {
             .iter()
             .position(|accent| *accent == self.settings.accent)
             .unwrap_or(0);
-        pressable("accent", 7., theme)
-            .size(px(CELL))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .aria_label(self.texts().accent)
+        tool("accent", self.texts().accent, theme)
             .when(self.palette, |button| button.bg(hover_fill(theme)))
-            .child(drop(15., theme.accent, index))
+            .child(drop(16.5, theme.accent, index))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.palette = !this.palette;
                 cx.notify();

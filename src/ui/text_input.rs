@@ -12,6 +12,9 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
+use super::title::baseline;
+use crate::scene::Row;
+
 const CONTEXT: &str = "TextInput";
 const CARET: Pixels = px(1.5);
 
@@ -94,6 +97,12 @@ pub fn bind_keys(cx: &mut App) {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum InputEvent {
     Change,
+    /// 一个词写定了：输入法选中了候选字，或直接打字后按了空格、回车。
+    /// 从第几个字开始，一共几个字。
+    Commit {
+        from: usize,
+        count: usize,
+    },
     /// 回车。输入法选字时的回车不算。
     Submit,
     /// Esc。
@@ -112,6 +121,8 @@ pub struct TextInput {
     reversed: bool,
     /// 输入法还没确认的部分。
     composing: Option<Range<usize>>,
+    /// 直接打进来、还没写定的那个词。
+    fresh: Range<usize>,
     /// 为了让光标可见而向左移动的距离。
     scroll: Pixels,
     line: Option<ShapedLine>,
@@ -139,6 +150,7 @@ impl TextInput {
             selection: text.len()..text.len(),
             reversed: false,
             composing: None,
+            fresh: 0..0,
             scroll: px(0.),
             line: None,
             bounds: None,
@@ -162,8 +174,23 @@ impl TextInput {
             self.selection = text.len()..text.len();
             self.reversed = false;
             self.composing = None;
+            self.fresh = 0..0;
             cx.notify();
         }
+    }
+
+    /// 每个字此刻排在哪；滚出输入框的按边缘算。
+    pub fn row(&self) -> Option<Row> {
+        let (line, bounds) = (self.line.as_ref()?, self.bounds?);
+        let x = |at: usize| {
+            let x = bounds.left() + line.x_for_index(at) - self.scroll;
+            f32::from(x.clamp(bounds.left(), bounds.right()))
+        };
+        Some(Row {
+            pens: self.text.char_indices().map(|(at, _)| x(at)).collect(),
+            end: x(self.text.len()),
+            baseline: (bounds.top() + baseline(line, bounds.size.height)).into(),
+        })
     }
 
     pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>) {
@@ -270,11 +297,14 @@ impl TextInput {
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             self.replace_selection(&text, window, cx);
+            self.fresh = 0..0;
         }
     }
 
     fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
         if !self.is_composing() {
+            let word = std::mem::take(&mut self.fresh);
+            self.commit(word, cx);
             cx.emit(InputEvent::Submit);
         }
     }
@@ -282,6 +312,47 @@ impl TextInput {
     fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
         if !self.is_composing() {
             cx.emit(InputEvent::Cancel);
+        }
+    }
+
+    fn commit(&self, word: Range<usize>, cx: &mut Context<Self>) {
+        // 光标移走后又改过前面的字，记下的位置可能已经对不上。
+        if let Some(text) = self.text.get(word.clone())
+            && !text.trim().is_empty()
+        {
+            cx.emit(InputEvent::Commit {
+                from: self.text[..word.start].chars().count(),
+                count: text.chars().count(),
+            });
+        }
+    }
+
+    /// `range` 刚换成了到 `end` 为止的新文字，看看有没有哪个词写定了。
+    fn follow_word(
+        &mut self,
+        range: Range<usize>,
+        end: usize,
+        composed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let word = std::mem::take(&mut self.fresh);
+        let joined = !word.is_empty() && word.end == range.start;
+        let from = if joined { word.start } else { range.start };
+        if end == range.start {
+            // 删字：删的是这个词的末尾就缩短它；取消组字则不影响它。
+            if joined {
+                self.fresh = word;
+            } else if range.end == word.end && range.start > word.start {
+                self.fresh = word.start..range.start;
+            }
+        } else if composed {
+            self.commit(from..end, cx);
+        } else if self.text[range.start..end].trim().is_empty() {
+            if joined {
+                self.commit(word, cx);
+            }
+        } else {
+            self.fresh = from..end;
         }
     }
 
@@ -354,10 +425,11 @@ impl EntityInputHandler for TextInput {
         cx: &mut Context<Self>,
     ) {
         let range = self.target(range);
-        let end = self.splice(range, text, true);
+        let end = self.splice(range.clone(), text, true);
         self.selection = end..end;
         self.reversed = false;
-        self.composing = None;
+        let composed = self.composing.take().is_some();
+        self.follow_word(range, end, composed, cx);
         window.notify_text_input_changed(&self.focus);
         cx.emit(InputEvent::Change);
         cx.notify();

@@ -141,6 +141,7 @@ pub struct TodoApp {
     editor: Option<task_list::Editor>,
     /// 已删除、正在淡出的任务。
     leaving: Vec<Task>,
+    places: task_list::Places,
     /// 主题色那一排是否展开。
     palette: bool,
     backup: Option<PathBuf>,
@@ -176,6 +177,7 @@ impl TodoApp {
             selected: today,
             editor: None,
             leaving: Vec::new(),
+            places: task_list::Places::default(),
             palette: false,
             backup,
             dragging_window: false,

@@ -1,6 +1,7 @@
 //! 任务列表：增、删、改、完成。
 
-use std::time::Duration;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Context, Entity, Focusable as _, MouseButton,
@@ -17,6 +18,77 @@ use crate::theme::blend;
 
 const ROW: f32 = 40.;
 const FADE: Duration = Duration::from_millis(180);
+/// 一行滑到新位置用多久。
+const SLIDE: f32 = 0.38;
+/// 正在新增的那一行的编号，任务用不到这么大。
+pub const NEW_ROW: u64 = u64::MAX;
+
+/// 列表里的一行。
+#[derive(Clone, Copy)]
+enum Listed<'a> {
+    Task(&'a Task),
+    /// 已删除，正在淡出。
+    Leaving(&'a Task),
+    /// 正在新增的输入框。
+    New,
+}
+
+impl Listed<'_> {
+    fn id(self) -> u64 {
+        match self {
+            Self::Task(task) | Self::Leaving(task) => task.id,
+            Self::New => NEW_ROW,
+        }
+    }
+}
+
+/// 各行的先后。换了位置的行从原处滑过去，不会一下子跳走。
+#[derive(Default)]
+pub struct Places {
+    date: Option<Date>,
+    order: Vec<u64>,
+    /// 出发时离新位置多远，以及何时出发。
+    slides: HashMap<u64, (f32, Instant)>,
+}
+
+impl Places {
+    fn follow(&mut self, date: Date, order: Vec<u64>, now: Instant) {
+        self.slides
+            .retain(|_, (_, since)| (now - *since).as_secs_f32() < SLIDE);
+        if self.date != Some(date) {
+            self.date = Some(date);
+            self.slides.clear();
+        } else if self.order != order {
+            let before: HashMap<u64, f32> = self
+                .order
+                .iter()
+                .enumerate()
+                .map(|(i, id)| (*id, i as f32 * ROW + self.offset(*id, now)))
+                .collect();
+            for (i, id) in order.iter().enumerate() {
+                // 正在打字的那一行不滑，免得光标追不上。
+                let gap = before.get(id).map_or(0., |from| from - i as f32 * ROW);
+                if gap != 0. && *id != NEW_ROW {
+                    self.slides.insert(*id, (gap, now));
+                }
+            }
+        }
+        self.order = order;
+    }
+
+    /// 这一行此刻离自己的位置多远。
+    fn offset(&self, id: u64, now: Instant) -> f32 {
+        self.slides.get(&id).map_or(0., |(from, since)| {
+            let t = ((now - *since).as_secs_f32() / SLIDE).min(1.);
+            from * (1. - t * t * (3. - 2. * t))
+        })
+    }
+
+    /// 淡出的行高度已经收到 0，去掉时其他行不用再滑。
+    fn forget(&mut self, id: u64) {
+        self.order.retain(|other| *other != id);
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Target {
@@ -32,17 +104,24 @@ pub struct Editor {
     _events: Subscription,
 }
 
-#[cfg(test)]
 impl Editor {
     pub fn input(&self) -> &Entity<TextInput> {
         &self.input
+    }
+
+    /// 正在写的是哪一行。
+    pub fn row(&self) -> u64 {
+        match self.target {
+            Target::New(_) => NEW_ROW,
+            Target::Existing(id) => id,
+        }
     }
 }
 
 impl TodoApp {
     pub(super) fn start_adding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_editor(Target::New(self.selected), "", window, cx);
-        self.list.scroll_to_bottom();
+        self.scroll_to_row(NEW_ROW);
     }
 
     fn start_editing(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -69,6 +148,7 @@ impl TodoApp {
         window.focus(&input.focus_handle(cx), cx);
         let events = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
             InputEvent::Change => {}
+            InputEvent::Commit { from, count } => this.lift_letters(*from, *count, window, cx),
             InputEvent::Submit => this.submit_editor(window, cx),
             InputEvent::Cancel => this.close_editor(window, cx),
         });
@@ -85,19 +165,81 @@ impl TodoApp {
         let Some(editor) = &self.editor else { return };
         let input = editor.input.clone();
         if let Target::New(date) = editor.target
-            && self.add(date, input.read(cx).text())
+            && let Some(id) = self.add(date, input.read(cx).text())
         {
+            self.stage.scene.redirect_lifts(NEW_ROW, id);
             input.update(cx, |input, cx| input.set_text("", cx));
-            self.list.scroll_to_bottom();
+            self.scroll_to_row(NEW_ROW);
             cx.notify();
             return;
         }
         self.finish_editor(window, cx);
     }
 
-    fn add(&mut self, date: Date, title: &str) -> bool {
+    fn add(&mut self, date: Date, title: &str) -> Option<u64> {
         self.shift_ring(date);
-        self.store.add(date, title).is_some()
+        self.store.add(date, title)
+    }
+
+    /// 输入框里刚写定的几个字，让 XHot 举起来再送过去。
+    fn lift_letters(&mut self, from: usize, count: usize, window: &Window, cx: &mut Context<Self>) {
+        let Some(editor) = &self.editor else { return };
+        let text = editor.input.read(cx).text().chars().enumerate();
+        let letters: Vec<_> = text.skip(from).take(count).collect();
+        let row = editor.row();
+        let height = f32::from(window.viewport_size().height);
+        self.stage.lift(row, letters, height);
+        cx.notify();
+    }
+
+    /// 从上到下的各行：没做完的按添加顺序在前，做完的按完成先后排在后面。
+    /// 删除线还没划完的，暂时留在原位。
+    fn listed(&self) -> Vec<Listed<'_>> {
+        let editor = self.editor.as_ref().map(|editor| editor.target);
+        let new = matches!(editor, Some(Target::New(_))).then_some(Listed::New);
+        let mut rows: Vec<Listed> = self
+            .store
+            .tasks_on(self.selected)
+            .map(Listed::Task)
+            .chain(self.leaving.iter().map(Listed::Leaving))
+            .chain(new)
+            .collect();
+        rows.sort_by_key(|row| {
+            let done_at = match row {
+                Listed::Task(task) | Listed::Leaving(task) => task.done_at,
+                Listed::New => None,
+            };
+            let sunk = done_at.filter(|_| !self.stage.scene.is_striking(row.id()));
+            // 没做完的是 `None`，排在前面；编号就是添加顺序。
+            (sunk, row.id())
+        });
+        rows
+    }
+
+    #[cfg(test)]
+    pub(super) fn shown_titles(&self) -> Vec<String> {
+        let title = |row: Listed| match row {
+            Listed::Task(task) | Listed::Leaving(task) => task.title.clone(),
+            Listed::New => String::new(),
+        };
+        self.listed().into_iter().map(title).collect()
+    }
+
+    /// 跟上各行的新顺序。返回是否还有行在滑动。
+    pub(super) fn tick_places(&mut self) -> bool {
+        let order = self.listed().into_iter().map(Listed::id).collect();
+        self.places.follow(self.selected, order, Instant::now());
+        !self.places.slides.is_empty()
+    }
+
+    pub(super) fn scroll_to_row(&self, id: u64) {
+        let rows = self.listed();
+        match rows.iter().position(|row| row.id() == id) {
+            // 到底部时连同下面的留白一起露出来。
+            Some(at) if at + 1 == rows.len() => self.list.scroll_to_bottom(),
+            Some(at) => self.list.scroll_to_item(at),
+            None => {}
+        }
     }
 
     /// 保存已写的内容并关闭输入框。点到别处时也走这里，写了一半的字不会丢。
@@ -114,10 +256,13 @@ impl TodoApp {
 
     pub(super) fn save_editor(&mut self, cx: &mut Context<Self>) {
         if let Some(editor) = self.editor.take() {
+            let row = editor.row();
             let text = editor.input.read(cx).text();
             match editor.target {
                 Target::New(date) => {
-                    self.add(date, text);
+                    if let Some(id) = self.add(date, text) {
+                        self.stage.scene.redirect_lifts(row, id);
+                    }
                 }
                 Target::Existing(id) => self.store.rename(id, text),
             }
@@ -157,6 +302,7 @@ impl TodoApp {
             cx.background_executor().timer(FADE).await;
             let _ = this.update(cx, |this, cx| {
                 this.leaving.retain(|task| task.id != id);
+                this.places.forget(id);
                 cx.notify();
             });
         })
@@ -167,30 +313,22 @@ impl TodoApp {
     pub(super) fn render_tasks(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = &self.theme;
         let editing = self.editor.as_ref().map(|editor| editor.target);
-        let mut tasks: Vec<(&Task, bool)> = self
-            .store
-            .tasks_on(self.selected)
-            .map(|task| (task, false))
-            .chain(self.leaving.iter().map(|task| (task, true)))
-            .collect();
-        // 编号就是添加顺序，淡出中的任务据此回到原来的位置。
-        tasks.sort_by_key(|(task, _)| task.id);
-
-        let mut rows: Vec<AnyElement> = tasks
+        let now = Instant::now();
+        let rows: Vec<_> = self
+            .listed()
             .into_iter()
-            .map(|(task, leaving)| {
-                if leaving {
-                    self.render_leaving(task)
-                } else if editing == Some(Target::Existing(task.id)) {
-                    self.render_editor(cx)
-                } else {
-                    self.render_task(task, cx)
-                }
+            .map(|row| {
+                let offset = self.places.offset(row.id(), now);
+                let row = match row {
+                    Listed::Leaving(task) => self.render_leaving(task),
+                    Listed::Task(task) if editing != Some(Target::Existing(task.id)) => {
+                        self.render_task(task, cx)
+                    }
+                    Listed::Task(_) | Listed::New => self.render_editor(cx),
+                };
+                div().relative().top(px(offset)).child(row)
             })
             .collect();
-        if matches!(editing, Some(Target::New(_))) {
-            rows.push(self.render_editor(cx));
-        }
         let empty = rows.is_empty();
         div()
             .id("tasks")

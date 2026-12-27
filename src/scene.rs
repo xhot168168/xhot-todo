@@ -26,6 +26,8 @@ const STRIKE_SPEED: f32 = 450.;
 const STRIKE_MAX: f32 = 0.85;
 /// 划完后线的颜色从正常变灰用多久。
 const STRIKE_COOL: f32 = 0.3;
+/// 划完后停顿多久，这一行才往下排。
+const STRIKE_PAUSE: f32 = 0.12;
 /// 撤销时整条线缩回去用多久。
 const STRIKE_BACK: f32 = 0.32;
 /// 省略号里藏着的字一个接一个地掉，每个隔多久。
@@ -38,6 +40,11 @@ const RETURN_TOTAL: f32 = 0.5;
 const RETURN_GAP: f32 = 0.045;
 /// 一个字从半空飞回列表用多久。
 const RETURN: f32 = 0.42;
+
+/// 填入的字升到头顶后举多久。
+const HOLD: f32 = 0.5;
+/// 举着的字之间的距离，字多时会挤一挤。
+const HOLD_GAP: f32 = 18.;
 
 const GHOST: f32 = 0.35;
 /// 换语言时每秒倒下多少个字。
@@ -126,6 +133,13 @@ impl Strike {
     }
 }
 
+/// 刚填进输入框的几个字：从山里升起，举在 XHot 头顶，再飞向那一行。
+struct Lift {
+    row: u64,
+    /// 第几个字、字形、此刻在哪。
+    letters: Vec<(usize, usize, Place)>,
+}
+
 /// XHot 捡在手里的一个字。
 #[derive(Clone, Copy, Debug)]
 struct Carried {
@@ -192,6 +206,7 @@ pub struct Scene {
     shows: HashMap<u64, Vec<Letter>>,
     strikes: HashMap<u64, Strike>,
     carried: Vec<Carried>,
+    lifts: Vec<Lift>,
     ghosts: Vec<Ghost>,
     /// 换语言后等着倒下来的字。
     pouring: VecDeque<usize>,
@@ -216,6 +231,7 @@ impl Scene {
             shows: HashMap::new(),
             strikes: HashMap::new(),
             carried: Vec::new(),
+            lifts: Vec::new(),
             ghosts: Vec::new(),
             pouring: VecDeque::new(),
             pour_debt: 0.,
@@ -560,6 +576,76 @@ impl Scene {
             })
     }
 
+    /// 删除线还在往前划，划完再停顿一小下。
+    pub fn is_striking(&self, task: u64) -> bool {
+        self.strikes.get(&task).is_some_and(|strike| {
+            strike.to == 1. && self.now < strike.start + strike.duration + STRIKE_PAUSE
+        })
+    }
+
+    /// 刚填进 `row` 这一行的字，从 XHot 脚边升到以 `over` 为中心的头顶，再飞过去。
+    /// 真正的文字已经显示在那一行，所以飞到时淡出，山里的字也不增减。
+    pub fn lift(&mut self, row: u64, letters: impl Iterator<Item = (usize, char)>, over: Point) {
+        let glyphs: Vec<(usize, usize)> = letters
+            .filter_map(|(index, ch)| Some((index, self.shapes.id(ch)?)))
+            .collect();
+        if glyphs.is_empty() {
+            return;
+        }
+        // 上一批还举着的先放走，给这一批腾地方。
+        for (_, _, place) in self.lifts.iter_mut().flat_map(|lift| &mut lift.letters) {
+            if let Place::Flying { leave, .. } = place {
+                *leave = leave.min(self.now);
+            }
+        }
+        let count = glyphs.len() as f32;
+        let gap = HOLD_GAP.min((self.width - 48.) / count);
+        let half = gap * (count - 1.) / 2.;
+        let middle = over.0.min(self.width - 24. - half).max(24. + half);
+        let turns = RETURN_GAP.min(RETURN_TOTAL / count);
+        let letters = glyphs.into_iter().enumerate().map(|(i, (index, glyph))| {
+            let x = over.0 + self.random.signed() * 34.;
+            let along = if half > 0. {
+                (i as f32 * gap - half) / half
+            } else {
+                0.
+            };
+            let place = Place::Flying {
+                from: Pose {
+                    center: (x, self.height - self.pile.height_at(x, 3.) + 2.),
+                    angle: self.random.signed() * 1.5,
+                    size: PILE_SIZE,
+                },
+                hover: (
+                    middle + i as f32 * gap - half,
+                    // 中间高两边低，像一道拱。
+                    over.1 + along * along * 7. + self.random.signed() * 3.,
+                ),
+                start: self.now + 0.03 * i as f32 / count.max(6.) * 6.,
+                leave: self.now + RISE + HOLD + turns * i as f32,
+            };
+            (index, glyph, place)
+        });
+        let letters = letters.collect();
+        self.lifts.push(Lift { row, letters });
+    }
+
+    /// 输入的内容存成了另一行，还没到的字改飞那里。
+    pub fn redirect_lifts(&mut self, from: u64, to: u64) {
+        for lift in &mut self.lifts {
+            if lift.row == from {
+                lift.row = to;
+            }
+        }
+    }
+
+    pub fn is_lifting(&self) -> bool {
+        self.lifts
+            .iter()
+            .flat_map(|lift| &lift.letters)
+            .any(|(_, _, place)| matches!(place, Place::Flying { leave, .. } if self.now < *leave))
+    }
+
     /// XHot 从窗口里的 `at` 附近捡起一个字。
     pub fn pick(&mut self, at: Point, reach: f32) -> bool {
         let picked = self.pile.pick((at.0, at.1 - self.height), reach);
@@ -672,6 +758,12 @@ impl Scene {
                 self.drop(glyph, Owner { task, index }, pose, true);
             }
         }
+        for lift in &mut self.lifts {
+            lift.letters.retain(
+                |(_, _, place)| matches!(place, Place::Flying { leave, .. } if now < leave + RETURN),
+            );
+        }
+        self.lifts.retain(|lift| !lift.letters.is_empty());
         self.shows.retain(|_, letters| {
             let same = |f: fn(&Place) -> bool| letters.iter().all(|letter| f(&letter.place));
             !same(|p| matches!(p, Place::Home)) && !same(|p| matches!(p, Place::Gone))
@@ -730,6 +822,7 @@ impl Scene {
     pub fn is_active(&self) -> bool {
         !self.shows.is_empty()
             || !self.strikes.is_empty()
+            || !self.lifts.is_empty()
             || !self.ghosts.is_empty()
             || !self.pouring.is_empty()
             || !self.pile.is_settled()
@@ -784,6 +877,30 @@ impl Scene {
     /// 正在归位的字，和它们之间的细线。
     pub fn flying(&self, rows: &HashMap<u64, Row>) -> (Vec<Sprite>, Vec<Thread>) {
         let (mut sprites, mut threads) = (Vec::new(), Vec::new());
+        for lift in &self.lifts {
+            let row = rows.get(&lift.row);
+            let last = row.map_or(0, |row| row.pens.len().saturating_sub(1));
+            let mut before: Option<Point> = None;
+            for (index, glyph, place) in &lift.letters {
+                let home = self.home(*glyph, row, (*index).min(last));
+                let (Some(pose), Place::Flying { start, leave, .. }) =
+                    (self.flight(place, home), *place)
+                else {
+                    continue;
+                };
+                let appear = ((self.now - start) / RISE).clamp(0., 1.);
+                let vanish = ((self.now - leave) / RETURN).clamp(0., 1.);
+                if let Some(before) = before {
+                    threads.push(Thread {
+                        from: before,
+                        to: pose.center,
+                        opacity: appear * (1. - vanish),
+                    });
+                }
+                before = Some(pose.center);
+                sprites.push(sprite(*glyph, pose, 1. - vanish.powi(3)));
+            }
+        }
         for (task, letters) in &self.shows {
             let mut before: Option<Point> = None;
             for (index, letter) in letters.iter().enumerate() {
@@ -1040,6 +1157,49 @@ mod tests {
             scene.advance(FRAME, &rows);
         }
         assert!(scene.visible_letters(1).is_none(), "0.92 秒内应全部松手");
+    }
+
+    #[test]
+    fn lifted_letters_hover_overhead_then_land_on_the_row() {
+        let rows = rows(7, "写周报");
+        let mut scene = scene(Lang::Zh, 0);
+        let before = scene.letter_count();
+        let over = (W / 2., 400.);
+        scene.lift(7, "写周报".chars().enumerate(), over);
+        assert!(scene.is_lifting());
+        for _ in 0..40 {
+            scene.advance(FRAME, &rows);
+        }
+        let (sprites, threads) = scene.flying(&rows);
+        assert_eq!((sprites.len(), threads.len()), (3, 2));
+        for sprite in &sprites {
+            assert!((sprite.center.1 - over.1).abs() < 16., "{sprite:?}");
+        }
+        assert!(sprites.is_sorted_by(|a, b| a.center.0 < b.center.0));
+        // 接着又填入一批：前一批立刻让位。
+        scene.lift(9, "，发".chars().enumerate(), over);
+        scene.redirect_lifts(9, 7);
+        let mut last = sprites[0];
+        for _ in 0..24 {
+            scene.advance(FRAME, &rows);
+            last = scene.flying(&rows).0[0];
+        }
+        assert!(last.center.1 < 230. && last.opacity < 0.2, "{last:?}");
+        let time = play(&mut scene, &HashMap::new());
+        assert!(time < 1.5, "没有那一行时也要按时结束：{time}");
+        assert_eq!(scene.letter_count(), before);
+    }
+
+    #[test]
+    fn a_long_lift_stays_inside_the_window() {
+        let mut scene = scene(Lang::En, 0);
+        scene.lift(1, "abcdefghij".repeat(6).chars().enumerate(), (20., 400.));
+        for _ in 0..35 {
+            scene.advance(FRAME, &HashMap::new());
+        }
+        for sprite in scene.flying(&HashMap::new()).0 {
+            assert!((10. ..W - 10.).contains(&sprite.center.0), "{sprite:?}");
+        }
     }
 
     #[test]

@@ -177,7 +177,7 @@ impl Element for Title {
     }
 }
 
-fn baseline(line: &ShapedLine, height: Pixels) -> Pixels {
+pub fn baseline(line: &ShapedLine, height: Pixels) -> Pixels {
     let gap = (height - line.ascent - line.descent) / 2.;
     gap.max(px(0.)) + line.ascent
 }

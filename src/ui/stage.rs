@@ -13,6 +13,7 @@ use gpui::{
 };
 use jiff::civil::Date;
 
+use super::task_list::NEW_ROW;
 use super::title::Rows;
 use super::widgets::{icon, pressable_on};
 use super::xhot::{self, Xhot};
@@ -29,8 +30,10 @@ const UNDO_FADE: f32 = 0.18;
 const APPEAR: f32 = 0.3;
 /// 多久没有操作，XHot 开始闲时动作。
 const IDLE: Duration = Duration::from_millis(2500);
-/// 演完一轮后静止多久再演下一轮。这段时间完全不重绘，省电。
-const REST: Duration = Duration::from_secs(20);
+/// 隔多久眨眼、扭头张望一次。中间完全不重绘，省电。
+const LOOK_EVERY: Duration = Duration::from_secs(10);
+/// 隔多久走动捡字、撒花一次。
+const WORK_EVERY: Duration = Duration::from_secs(60);
 /// 静止时多久看一次是否该开始。
 const IDLE_CHECK: Duration = Duration::from_millis(500);
 /// 闲时动作两次重绘至少隔多久：约 60 帧，留一点余量给刷新的抖动。
@@ -76,8 +79,9 @@ pub struct Stage {
     mouse: (f32, f32),
     /// 用户最近一次操作。
     touched: Instant,
-    /// 上一轮闲时动作演完的时刻；用户操作后清空。
-    performed: Option<Instant>,
+    /// 上一次张望、上一次捡字演完的时刻；用户操作后清空。
+    looked: Option<Instant>,
+    worked: Option<Instant>,
     /// 第几次推进，用来认出过期的重绘约定。
     turn: Rc<Cell<u64>>,
 }
@@ -101,7 +105,8 @@ impl Stage {
             hovering: false,
             mouse: (0., 0.),
             touched: Instant::now(),
-            performed: None,
+            looked: None,
+            worked: None,
             turn: Rc::default(),
         }
     }
@@ -134,14 +139,18 @@ impl Stage {
         if let Some(appeared) = &mut self.appeared {
             *appeared = (*appeared + dt / APPEAR).min(1.);
             active |= *appeared < 1.;
-            let performing = self.xhot.is_performing();
+            let (performing, working) = (self.xhot.is_performing(), self.xhot.is_working());
             self.xhot.update(dt, width, &mut self.scene);
             if performing && !self.xhot.is_performing() {
-                self.performed = Some(now);
+                self.looked = Some(now);
+                if working {
+                    self.worked = Some(now);
+                }
             }
             active |= self.xhot.is_active();
             if self.may_perform() {
-                self.xhot.perform();
+                let rested = |at: Instant| at.elapsed() > WORK_EVERY;
+                self.xhot.perform(self.worked.is_none_or(rested));
                 active = true;
             }
 
@@ -169,7 +178,7 @@ impl Stage {
     fn may_perform(&self) -> bool {
         self.appeared == Some(1.)
             && self.touched.elapsed() > IDLE
-            && self.performed.is_none_or(|at| at.elapsed() > REST)
+            && self.looked.is_none_or(|at| at.elapsed() > LOOK_EVERY)
             && self.undo_opacity == 0.
             && !self.scene.is_active()
             && !self.xhot.is_active()
@@ -178,8 +187,24 @@ impl Stage {
     /// 用户有操作：打断闲时动作，重新计时。
     fn touch(&mut self) {
         self.touched = Instant::now();
-        self.performed = None;
+        self.looked = None;
+        self.worked = None;
         self.xhot.interrupt(&mut self.scene);
+    }
+
+    /// XHot 把刚写定的字举过头顶，再送到 `row` 那一行。
+    pub fn lift(&mut self, row: u64, letters: Vec<(usize, char)>, height: f32) {
+        if self.appeared.is_none() {
+            return;
+        }
+        self.touch();
+        let mut top = height - self.xhot.lift() - xhot::HEIGHT - 12.;
+        if self.undo_opacity > 0. {
+            // 头顶还有撤销按钮，举得更高一些。
+            top -= UNDO_GAP + UNDO_SIDE;
+        }
+        let over = (self.xhot.x(), top);
+        self.scene.lift(row, letters.into_iter(), over);
     }
 
     /// 撤销按钮的中心。
@@ -344,8 +369,11 @@ impl TodoApp {
 
     pub(super) fn tick_stage(&mut self, window: &Window, cx: &Context<Self>) {
         let can_undo = self.store.latest_done(self.selected).is_some();
-        let shifting = self.tick_theme();
+        self.place_editor(cx);
         let active = self.stage.tick(window.viewport_size(), can_undo);
+        // 删除线划完的那一刻起，各行开始换位置。
+        let sliding = self.tick_places();
+        let shifting = self.tick_theme() || sliding;
         // 换一个编号，之前约好的重绘随之作废，免得几条约定叠在一起越画越勤。
         let turn = self.stage.turn.get() + 1;
         self.stage.turn.set(turn);
@@ -363,6 +391,17 @@ impl TodoApp {
             cx.entity_id(),
             window,
         );
+    }
+
+    /// 输入框里的字排在哪，也告诉舞台，举起的字好飞过去。
+    fn place_editor(&self, cx: &Context<Self>) {
+        let mut rows = self.stage.rows.borrow_mut();
+        rows.remove(&NEW_ROW);
+        if let Some(editor) = &self.editor
+            && let Some(row) = editor.input().read(cx).row()
+        {
+            rows.insert(editor.row(), row);
+        }
     }
 
     /// 刚完成一条：XHot 笑一下，头顶的撤销按钮停留几秒。
@@ -385,14 +424,8 @@ impl TodoApp {
         let Some(id) = self.store.latest_done(self.selected).map(|task| task.id) else {
             return;
         };
-        if let Some(row) = self
-            .store
-            .tasks_on(self.selected)
-            .position(|task| task.id == id)
-        {
-            self.list.scroll_to_item(row);
-        }
         self.toggle_done(id, false, cx);
+        self.scroll_to_row(id);
         self.offer_undo(cx);
     }
 

@@ -105,7 +105,7 @@ impl Lang {
     /// 语言自己的名字，不随界面语言变化。
     pub fn name(self) -> &'static str {
         match self {
-            Self::Zh => "中文",
+            Self::Zh => "中",
             Self::En => "EN",
         }
     }

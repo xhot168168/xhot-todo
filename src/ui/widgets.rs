@@ -52,6 +52,15 @@ pub fn icon_button(
     color: Hsla,
     theme: &Theme,
 ) -> Stateful<Div> {
+    tool(id, label, theme).child(icon(data, 16., color))
+}
+
+/// 28 px 见方的按钮，内容居中，由调用方放入。
+pub fn tool(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    theme: &Theme,
+) -> Stateful<Div> {
     pressable(id, 7., theme)
         .size(px(28.))
         .flex_none()
@@ -59,7 +68,6 @@ pub fn icon_button(
         .items_center()
         .justify_center()
         .aria_label(label)
-        .child(icon(data, 16., color))
 }
 
 /// 当天完成度和颜色。没有任务时是一个灰点。

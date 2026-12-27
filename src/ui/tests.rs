@@ -219,3 +219,82 @@ fn every_animated_change_can_be_drawn(cx: &mut TestAppContext) {
     it.update(|app, _, cx| app.delete(id, cx));
     assert_eq!(it.saved(), []);
 }
+
+/// 列表里从上到下的标题。
+fn shown(it: &Fixture) -> Vec<String> {
+    it.app.read_with(it.cx, |app, _| app.shown_titles())
+}
+
+#[gpui::test]
+fn finished_tasks_sink_below_open_ones(cx: &mut TestAppContext) {
+    let mut it = Fixture::new("sink", Settings::default(), cx);
+    it.update(|app, _, cx| {
+        for title in ["一", "二", "三", "四"] {
+            app.store.add(app.today, title);
+        }
+        app.toggle_done(1, true, cx);
+    });
+    assert_eq!(shown(&it), ["一", "二", "三", "四"], "划线时留在原位");
+    let finish = |it: &mut Fixture| {
+        it.update(|app, _, cx| {
+            for _ in 0..60 {
+                app.stage.scene.advance(1. / 30., &Default::default());
+            }
+            cx.notify();
+        });
+    };
+    finish(&mut it);
+    assert_eq!(shown(&it), ["二", "三", "四", "一"]);
+    it.update(|app, _, cx| app.toggle_done(3, true, cx));
+    finish(&mut it);
+    assert_eq!(shown(&it), ["二", "四", "一", "三"]);
+    // 新增的排在没做完的后面，撤销的回到原来的位置。
+    it.update(|app, window, cx| app.start_adding(window, cx));
+    it.cx.simulate_input("五");
+    it.cx.simulate_keystrokes("enter escape");
+    assert_eq!(shown(&it), ["二", "四", "五", "一", "三"]);
+    it.update(|app, _, cx| app.undo_latest(cx));
+    assert_eq!(shown(&it), ["二", "三", "四", "五", "一"]);
+}
+
+#[gpui::test]
+fn words_are_reported_once_they_are_settled(cx: &mut TestAppContext) {
+    use super::text_input::InputEvent;
+    use std::{cell::RefCell, rc::Rc};
+    let mut it = Fixture::new("words", Settings::default(), cx);
+    it.update(|app, window, cx| app.start_adding(window, cx));
+    let input = it
+        .app
+        .read_with(it.cx, |app, _| app.editor.as_ref().unwrap().input().clone());
+    let seen: Rc<RefCell<Vec<(usize, usize)>>> = Rc::default();
+    let _events = it.cx.update(|_, cx| {
+        let seen = seen.clone();
+        cx.subscribe(&input, move |_, event, _| {
+            if let InputEvent::Commit { from, count } = event {
+                seen.borrow_mut().push((*from, *count));
+            }
+        })
+    });
+    let compose = |it: &mut Fixture, marked: &str, text: &str| {
+        input.update_in(it.cx, |input, window, cx| {
+            input.replace_and_mark_text_in_range(None, marked, None, window, cx);
+            input.replace_text_in_range(None, text, window, cx);
+        });
+        std::mem::take(&mut *seen.borrow_mut())
+    };
+    assert_eq!(compose(&mut it, "zhou'bao", "周报"), [(0, 2)]);
+    // 直接打的字，按空格才算写定；和选中的候选字连着时一起举。
+    it.cx.simulate_input("v");
+    assert_eq!(compose(&mut it, "ban", "版"), [(2, 2)]);
+    it.cx.simulate_input(" abc");
+    assert!(seen.borrow().is_empty());
+    it.cx.simulate_keystrokes("backspace");
+    it.cx.simulate_input(" ");
+    assert_eq!(std::mem::take(&mut *seen.borrow_mut()), [(5, 2)]);
+    it.cx.simulate_input("ok");
+    it.cx.simulate_keystrokes("enter");
+    assert_eq!(std::mem::take(&mut *seen.borrow_mut()), [(8, 2)]);
+    it.cx.simulate_keystrokes("enter");
+    assert!(seen.borrow().is_empty());
+    assert_eq!(it.saved(), open(&[("周报v版 ab ok", false)]));
+}

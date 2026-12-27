@@ -8,8 +8,8 @@ use std::time::Instant;
 
 use gpui::{Hsla, PathBuilder, Pixels, Point, canvas, point, prelude::*, px};
 
-/// 组件的坐标系是 20×20，画出来的边长。
-const SIDE: f32 = 20.;
+/// 组件的坐标系是 20×20，画出来的边长；与标题栏其他图标看上去一样大。
+const SIDE: f32 = 15.;
 const TURN: f32 = 0.4;
 const ECLIPSE: f32 = 0.64;
 const RAY: f32 = 0.4;
