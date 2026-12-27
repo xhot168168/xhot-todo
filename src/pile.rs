@@ -19,6 +19,8 @@ const WALL: f32 = 50.;
 const WALL_HEIGHT: f32 = 8000.;
 /// 刚松手的字先不与其他字碰撞，免得同一行的字互相卡住。
 const FREE_FALL: f32 = 0.3;
+/// 抛上去的字最多飞多久，之后一定恢复碰撞。
+const MAX_RISE: f32 = 1.2;
 /// 被搅动或弹开的字最快多快。
 const MAX_SPEED: f32 = 900.;
 
@@ -84,6 +86,8 @@ struct Letter {
     previous: (f32, f32, f32),
     age: f32,
     falling: bool,
+    /// 被往上抛出去的，要等它落下来才参与碰撞。
+    thrown: bool,
 }
 
 /// 跟着鼠标拨动文字的棍子。
@@ -181,7 +185,16 @@ impl Pile {
             previous: (x, y, letter.angle),
             age: 0.,
             falling: falls,
+            thrown: letter.velocity.1 < -100.,
         });
+    }
+
+    /// 把捡走的字放回来：它早已缩到山里的字号，所以带着 `age`。
+    pub fn push_aged(&mut self, letter: NewLetter, age: f32) {
+        self.push(letter, true);
+        if let Some(new) = self.letters.back_mut() {
+            new.age = age;
+        }
     }
 
     /// 取走最早的一个字。
@@ -202,6 +215,23 @@ impl Pile {
             }
         }
         taken
+    }
+
+    /// 捡走离 `at` 最近的一个静止的字，超出 `reach` 就捡不到。
+    pub fn pick(&mut self, at: (f32, f32), reach: f32) -> Option<(Option<Owner>, Placed)> {
+        let (i, _) = self
+            .letters
+            .iter()
+            .enumerate()
+            .filter(|(_, letter)| !letter.falling)
+            .map(|(i, letter)| {
+                let (x, y, _) = pose(&self.world, letter.body);
+                (i, (x - at.0).hypot(y - at.1))
+            })
+            .filter(|(_, distance)| *distance < reach)
+            .min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let owner = self.letters[i].owner;
+        Some((owner, self.remove_at(i)?))
     }
 
     fn remove_at(&mut self, i: usize) -> Option<Placed> {
@@ -291,6 +321,11 @@ impl Pile {
 
     /// 推进 `elapsed` 秒，返回实际走了几步。
     pub fn advance(&mut self, elapsed: f32) -> u32 {
+        // 都静止时不必空算；XHot 做闲时动作期间，山大多是静止的。
+        if self.is_settled() {
+            self.pending_time = 0.;
+            return 0;
+        }
         self.pending_time =
             (self.pending_time + elapsed.max(0.)).min(STEP * MAX_STEPS_PER_FRAME as f32);
         let mut steps = 0;
@@ -308,7 +343,10 @@ impl Pile {
         for letter in &mut self.letters {
             letter.previous = pose(&self.world, letter.body);
             letter.age += STEP;
-            if letter.falling && letter.age > FREE_FALL {
+            let rising = letter.thrown
+                && letter.age < MAX_RISE
+                && self.world.bodies[letter.body].linvel().y < 200.;
+            if letter.falling && letter.age > FREE_FALL && !rising {
                 letter.falling = false;
                 self.world.colliders[letter.collider].set_collision_groups(letter_groups(false));
             }

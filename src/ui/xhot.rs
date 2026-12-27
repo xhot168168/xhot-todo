@@ -1,8 +1,12 @@
 //! 站在山顶的 XHot：动作的推进和绘制。
+//!
+//! 闲下来时循环表演：眨眼、扭头张望、弯腰捡字、把字像撒花一样抛上天。
+//! 每个关节都由弹簧追着目标走，时间表只负责给目标，所以动作衔接自然，
+//! 随时可以打断。
 
 use gpui::{
-    App, Bounds, Hsla, PathBuilder, Pixels, Point, ScaledPixels, SharedString,
-    TransformationMatrix, Window, point, px, radians, rgb, size,
+    App, Bounds, Hsla, PathBuilder, Point, ScaledPixels, SharedString, TransformationMatrix,
+    Window, point, px, radians, rgb, size,
 };
 
 use crate::scene::Scene;
@@ -22,6 +26,31 @@ const WORTH_WALKING: f32 = 14.;
 const BLINK: f32 = 0.26;
 const SMILE: f32 = 1.7;
 const MAX_LEAN: f32 = 0.4;
+const TORSO: f32 = NECK - HIP;
+/// 脖子到头部图中心。
+const HEAD_UP: f32 = HEAD / 2. - 3.;
+/// 手离肩膀最远多少。
+const REACH: f32 = 15.;
+
+/// 张望一会儿，然后开始捡字。
+const PICKING: f32 = 3.2;
+/// 弯一次腰捡字用多久；一共 6 秒。
+const BEND: f32 = 1.2;
+const BENDS: usize = 5;
+/// 每次弯腰朝哪边。隔一轮左右对调。
+const SIDES: [f32; BENDS] = [1., 1., -1., -1., 1.];
+/// 弯腰后多久手碰到字，又过多久把字递到另一只手。
+const GRAB: f32 = 0.56;
+const STOW: f32 = 0.95;
+/// 一次捡几个。
+const HANDFUL: usize = 2;
+const TOSS: f32 = PICKING + BEND * BENDS as f32;
+/// 下蹲蓄力多久后抛出去。
+const THROW: f32 = 0.42;
+/// 一轮表演到此结束，等字落稳再来一轮。
+const CURTAIN: f32 = TOSS + 2.6;
+/// 眨眼的时刻：转头、换边时眨，像人一样。
+const BLINKS: [f32; 5] = [0.4, 1.68, 2.75, PICKING + BEND * 2., TOSS + 1.7];
 
 macro_rules! head {
     ($body:literal) => {
@@ -39,14 +68,160 @@ const BODY_SVG: &str = head!(
 const RIM_SVG: &str = head!(
     r##"<defs><path id="s" d="M512 940C322 940 180 812 180 636 180 500 268 440 262 306 260 272 290 260 314 284 346 318 380 350 410 372 462 322 494 240 480 138 476 98 508 78 538 104 640 200 668 298 732 378 792 452 844 522 844 636 844 812 702 940 512 940Z"/><clipPath id="c"><use href="#s"/></clipPath><filter id="b" filterUnits="userSpaceOnUse" x="62" y="0" width="900" height="1060" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="20"/></filter></defs><g clip-path="url(#c)"><use href="#s" fill="none" stroke="#000" stroke-width="56" filter="url(#b)"/></g>"##
 );
-const EYES_SVG: &str = head!(
-    r##"<path d="M296.8 640C296.8 601 315 564.6 343.8 544.2 372.6 523.8 407.4 523.8 435.2 544.2 463 564.6 480 601 480 640 480 660.6 463.8 677 444.2 677 424.4 677 408.2 660.6 408.2 640 408.2 624 401.2 610.2 393.4 604.2 385.4 598.2 378.2 598.2 370 604.2 361.8 610.2 354.4 624 354.4 640 354.4 660.6 341.4 677 325.6 677 309.8 677 296.8 660.6 296.8 640ZM354.4 640C354.4 656 361.8 669.8 370 675.8 378.2 681.8 385.4 681.8 393.4 675.8 401.2 669.8 408.2 656 408.2 640 408.2 619.4 424.4 603 444.2 603 463.8 603 480 619.4 480 640 480 679 463 715.4 435.2 735.8 407.4 756.2 372.6 756.2 343.8 735.8 315 715.4 296.8 679 296.8 640 296.8 619.4 309.8 603 325.6 603 341.4 603 354.4 619.4 354.4 640Z"/><path d="M620.8 571.8C618 594.2 616.4 617.2 616.4 640 616.4 662.8 618 685.8 620.8 708.2 623.2 727.8 609.6 746.2 591.4 750.4 573.2 754.6 556 743.2 552.4 724 547.6 697 544.6 668.4 544.6 640 544.6 611.6 547.6 583 552.4 556 556 536.8 573.2 525.4 591.4 529.6 609.6 533.8 623.2 552.2 620.8 571.8ZM710.2 596C697.4 611.4 683.8 625.2 671.6 637.2 659.4 649.2 648.4 659.4 639.6 667.6 625.2 681.2 603.6 679.8 591 664.6 578.2 649.4 579.6 626 593.8 612.4 603.6 603.2 615 592.6 627.6 580.6 640 568.4 653.6 554.8 666.4 539.8 676.8 527.8 694 530.2 706.2 545.4 718.4 560.6 720.8 583.4 710.2 596ZM639.6 612.4C648.4 620.6 659.4 630.8 671.6 642.8 683.8 654.8 697.4 668.6 710.2 684 720.8 696.6 718.4 719.4 706.2 734.6 694 749.8 676.8 752.2 666.4 740.2 653.6 725.2 640 711.6 627.6 699.4 615 687.4 603.6 676.8 593.8 667.6 579.6 654 578.2 630.6 591 615.4 603.6 600.2 625.2 598.8 639.6 612.4Z"/>"##
+const O_SVG: &str = head!(
+    r##"<path d="M296.8 640C296.8 601 315 564.6 343.8 544.2 372.6 523.8 407.4 523.8 435.2 544.2 463 564.6 480 601 480 640 480 660.6 463.8 677 444.2 677 424.4 677 408.2 660.6 408.2 640 408.2 624 401.2 610.2 393.4 604.2 385.4 598.2 378.2 598.2 370 604.2 361.8 610.2 354.4 624 354.4 640 354.4 660.6 341.4 677 325.6 677 309.8 677 296.8 660.6 296.8 640ZM354.4 640C354.4 656 361.8 669.8 370 675.8 378.2 681.8 385.4 681.8 393.4 675.8 401.2 669.8 408.2 656 408.2 640 408.2 619.4 424.4 603 444.2 603 463.8 603 480 619.4 480 640 480 679 463 715.4 435.2 735.8 407.4 756.2 372.6 756.2 343.8 735.8 315 715.4 296.8 679 296.8 640 296.8 619.4 309.8 603 325.6 603 341.4 603 354.4 619.4 354.4 640Z"/>"##
 );
-const SMILE_SVG: &str = head!(
-    r##"<path fill="none" stroke="#000" stroke-width="62" stroke-linecap="round" d="M316 690Q388 556 460 690M564 690Q636 556 708 690"/>"##
+const K_SVG: &str = head!(
+    r##"<path d="M620.8 571.8C618 594.2 616.4 617.2 616.4 640 616.4 662.8 618 685.8 620.8 708.2 623.2 727.8 609.6 746.2 591.4 750.4 573.2 754.6 556 743.2 552.4 724 547.6 697 544.6 668.4 544.6 640 544.6 611.6 547.6 583 552.4 556 556 536.8 573.2 525.4 591.4 529.6 609.6 533.8 623.2 552.2 620.8 571.8ZM710.2 596C697.4 611.4 683.8 625.2 671.6 637.2 659.4 649.2 648.4 659.4 639.6 667.6 625.2 681.2 603.6 679.8 591 664.6 578.2 649.4 579.6 626 593.8 612.4 603.6 603.2 615 592.6 627.6 580.6 640 568.4 653.6 554.8 666.4 539.8 676.8 527.8 694 530.2 706.2 545.4 718.4 560.6 720.8 583.4 710.2 596ZM639.6 612.4C648.4 620.6 659.4 630.8 671.6 642.8 683.8 654.8 697.4 668.6 710.2 684 720.8 696.6 718.4 719.4 706.2 734.6 694 749.8 676.8 752.2 666.4 740.2 653.6 725.2 640 711.6 627.6 699.4 615 687.4 603.6 676.8 593.8 667.6 579.6 654 578.2 630.6 591 615.4 603.6 600.2 625.2 598.8 639.6 612.4Z"/>"##
 );
-/// 眼睛中心在图中心下方多少，眨眼时绕它压扁。
-const EYE_DROP: f32 = (640. - 510.) / 900. * HEAD;
+const O_SMILE_SVG: &str = head!(
+    r##"<path fill="none" stroke="#000" stroke-width="62" stroke-linecap="round" d="M316 690Q388 556 460 690"/>"##
+);
+const K_SMILE_SVG: &str = head!(
+    r##"<path fill="none" stroke="#000" stroke-width="62" stroke-linecap="round" d="M564 690Q636 556 708 690"/>"##
+);
+
+/// 头部图里一个单位是多少像素，以及图中心的坐标。
+const UNIT: f32 = HEAD / 900.;
+const MIDDLE: (f32, f32) = (512., 510.);
+/// 脸画在一个球面上，扭头就是转动这个球。
+const FACE: (f32, f32) = (512., 640.);
+const FACE_RADIUS: f32 = 300.;
+
+type Spot = (f32, f32);
+
+/// 一个关节：弹簧追着目标走。
+#[derive(Clone, Copy, Default)]
+struct Joint {
+    value: f32,
+    speed: f32,
+}
+
+impl Joint {
+    /// `pace` 越大越快；`damping` 是阻尼比，小于 1 会稍微过头再回来。
+    fn follow(&mut self, goal: f32, pace: f32, damping: f32, dt: f32) {
+        let (stiffness, damping) = (pace * pace, 2. * damping * pace);
+        spring(
+            &mut self.value,
+            &mut self.speed,
+            goal,
+            stiffness,
+            damping,
+            dt,
+        );
+    }
+
+    fn is_still(self, goal: f32) -> bool {
+        self.value == goal && self.speed == 0.
+    }
+}
+
+/// 表演到某一刻时，各个关节该去哪。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Goal {
+    /// 脸转向哪边，弧度；正是右。
+    yaw: f32,
+    /// 正是低头。
+    pitch: f32,
+    /// 歪头。
+    tilt: f32,
+    /// 弯腰，正是向右。
+    bend: f32,
+    crouch: f32,
+    /// 正朝哪边伸手去捡：-1、1；0 表示没有伸手。
+    reach: f32,
+    /// 另一只手是否托着字。
+    holding: bool,
+    hands_up: bool,
+}
+
+/// 每条是「从这一刻起，目标是这个值」。
+fn at_time(keys: &[(f32, f32)], time: f32) -> f32 {
+    keys.iter()
+        .take_while(|(from, _)| *from <= time)
+        .last()
+        .map_or(0., |(_, value)| *value)
+}
+
+/// 时间表。张望的节奏取自桌面版 XHot：先望右上，再转向左边，最后回正。
+fn goal(time: f32, flip: f32) -> Goal {
+    if time < PICKING {
+        return Goal {
+            yaw: at_time(&[(0.8, 0.62), (1.76, -0.72), (2.66, 0.)], time),
+            pitch: at_time(&[(0.8, -0.24), (1.76, 0.08), (2.66, 0.)], time),
+            tilt: at_time(&[(0.8, 0.07), (1.76, -0.1), (2.66, 0.)], time),
+            ..Goal::default()
+        };
+    }
+    if time < TOSS {
+        let (turn, since) = bend_at(time);
+        let side = SIDES[turn] * flip;
+        // 眼睛先看过去，身子再跟着弯；直起来时看一眼手里的字，再找下一个。
+        let picking = Goal {
+            holding: true,
+            ..Goal::default()
+        };
+        return if since < 0.16 {
+            Goal {
+                yaw: side * 0.8,
+                pitch: 0.3,
+                bend: side * 0.3,
+                crouch: 1.,
+                ..picking
+            }
+        } else if since < GRAB + 0.08 {
+            Goal {
+                yaw: side * 0.72,
+                pitch: 0.42,
+                tilt: side * 0.06,
+                bend: side * 0.95,
+                crouch: 3.2,
+                reach: side,
+                ..picking
+            }
+        } else {
+            Goal {
+                yaw: side * 0.18,
+                pitch: 0.24,
+                tilt: side * -0.09,
+                bend: side * 0.22,
+                crouch: 0.8,
+                ..picking
+            }
+        };
+    }
+    let since = time - TOSS;
+    let up = (THROW - 0.12..1.5).contains(&since);
+    Goal {
+        // 抛出去后抬头看，再目送它们落下。
+        yaw: at_time(&[(0.9, 0.3 * flip), (1.5, -0.3 * flip), (2.1, 0.)], since),
+        pitch: at_time(
+            &[(0., 0.2), (THROW - 0.1, -0.34), (1.4, 0.12), (2.1, 0.)],
+            since,
+        ),
+        crouch: at_time(&[(0., 3.6), (THROW - 0.12, 0.)], since),
+        holding: since < THROW,
+        hands_up: up,
+        ..Goal::default()
+    }
+}
+
+/// 正在弯第几次腰，这次开始了多久。
+fn bend_at(time: f32) -> (usize, f32) {
+    let since = (time - PICKING).max(0.);
+    let turn = ((since / BEND) as usize).min(BENDS - 1);
+    (turn, since - turn as f32 * BEND)
+}
+
+/// 各部位相对脚底的位置，y 向下。
+struct Bones {
+    hip: Spot,
+    neck: Spot,
+    shoulder: Spot,
+    head: Spot,
+    /// 头的朝向。
+    tilt: f32,
+}
 
 /// XHot 此刻的姿势。时间由外部传入。
 #[derive(Clone, Default)]
@@ -67,13 +242,22 @@ pub struct Xhot {
     /// 眨眼、眯眼笑还剩多久。
     blink: f32,
     smile: f32,
+    /// 表演进行到第几秒。
+    act: Option<f32>,
+    /// 演过几轮。
+    rounds: u32,
+    yaw: Joint,
+    pitch: Joint,
+    tilt: Joint,
+    bend: Joint,
+    crouch: Joint,
+    /// 火苗尖往旁边甩出多少，跟在头后面慢半拍。
+    flame: Joint,
+    /// 左右手，相对垂下时的位置。
+    hands: [[Joint; 2]; 2],
 }
 
 impl Xhot {
-    pub fn blink(&mut self) {
-        self.blink = BLINK;
-    }
-
     pub fn smile(&mut self) {
         self.smile = SMILE;
     }
@@ -91,15 +275,31 @@ impl Xhot {
         self.lift
     }
 
-    pub fn update(&mut self, dt: f32, width: f32, scene: &Scene) {
+    /// 开始表演一轮闲时动作。
+    pub fn perform(&mut self) {
+        self.act = Some(0.);
+    }
+
+    pub fn is_performing(&self) -> bool {
+        self.act.is_some()
+    }
+
+    /// 用户有动作了：放下手里的字，收起姿势。
+    pub fn interrupt(&mut self, scene: &mut Scene) {
+        if self.act.take().is_some() {
+            scene.let_go();
+        }
+    }
+
+    pub fn update(&mut self, dt: f32, width: f32, scene: &mut Scene) {
         let peak = scene.peak();
         if !self.placed {
             (self.x, self.goal, self.lift) = (peak.0, peak.0, scene.footing(peak.0));
             self.placed = true;
         }
-        // 山静止后再决定去哪，免得搅动时来回跑。
+        // 山静止后再决定去哪，免得搅动时来回跑；表演中途也不走开。
         let far = peak.1 > scene.height_at(self.goal) + WORTH_WALKING;
-        if far && !scene.is_active() {
+        if far && !scene.is_active() && self.act.is_none() {
             self.goal = peak.0;
         }
         self.goal = self.goal.clamp(24., (width - 24.).max(24.));
@@ -113,7 +313,8 @@ impl Xhot {
             self.stride = 0.;
         }
 
-        self.raising = scene.is_returning();
+        let goal = self.act(dt, scene);
+        self.raising = goal.hands_up || scene.is_returning();
         let arms = if self.raising { 1. } else { 0. };
         self.arms += (arms - self.arms).clamp(-dt / 0.22, dt / 0.16);
         self.blink = (self.blink - dt).max(0.);
@@ -123,16 +324,173 @@ impl Xhot {
         spring(&mut self.lift, &mut self.lift_speed, ground, 260., 32., dt);
         spring(&mut self.lean, &mut self.lean_speed, 0., 130., 5.5, dt);
         self.lean = self.lean.clamp(-MAX_LEAN, MAX_LEAN);
+
+        self.yaw.follow(goal.yaw, 15., 0.82, dt);
+        self.pitch.follow(goal.pitch, 15., 0.85, dt);
+        self.tilt.follow(goal.tilt, 13., 0.6, dt);
+        self.bend.follow(goal.bend, 11., 0.85, dt);
+        self.crouch.follow(goal.crouch, 14., 0.75, dt);
+        // 火苗往上飘：头歪过去时它留在原处，转头时被甩在后面。
+        let trail = -self.yaw.speed * 0.035 - self.bones().tilt * 0.45;
+        self.flame.follow(trail.clamp(-0.35, 0.35), 13., 0.45, dt);
+        self.move_hands(goal, dt, scene);
+
+        if self.act.is_some() || scene.carried_count() > 0 {
+            let picking = self.act.filter(|time| (PICKING..TOSS).contains(time));
+            let in_hand = picking.is_some_and(|time| (GRAB..STOW).contains(&bend_at(time).1));
+            let fresh = if in_hand { HANDFUL } else { 0 };
+            let hand = self.hand(self.side());
+            let bundle = self.bundle();
+            let floor = scene.floor();
+            scene.carry(
+                dt,
+                self.in_window(hand, floor),
+                self.in_window(bundle, floor),
+                fresh,
+            );
+        }
+    }
+
+    /// 推进表演，触发眨眼、捡起、抛出这些一次性的事，返回此刻的目标姿势。
+    fn act(&mut self, dt: f32, scene: &mut Scene) -> Goal {
+        let Some(before) = self.act else {
+            return Goal::default();
+        };
+        let now = before + dt;
+        let passed = |at: f32| before < at && at <= now;
+        if BLINKS.into_iter().any(passed) {
+            self.blink = BLINK;
+        }
+        if (0..BENDS).any(|turn| passed(PICKING + turn as f32 * BEND + GRAB)) {
+            let hand = self.in_window(self.hand(self.side()), scene.floor());
+            for _ in 0..HANDFUL {
+                scene.pick(hand, 22.);
+            }
+        }
+        if passed(TOSS + THROW) {
+            scene.toss();
+            self.smile = 1.3;
+            // 抛的时候跟着蹦一下。
+            self.lift_speed += 190.;
+        }
+        if now >= CURTAIN {
+            self.act = None;
+            self.rounds += 1;
+            return Goal::default();
+        }
+        self.act = Some(now);
+        goal(now, self.flip())
+    }
+
+    fn flip(&self) -> f32 {
+        if self.rounds.is_multiple_of(2) {
+            1.
+        } else {
+            -1.
+        }
+    }
+
+    fn move_hands(&mut self, goal: Goal, dt: f32, scene: &Scene) {
+        let bones = self.bones();
+        for (i, side) in [-1., 1.].into_iter().enumerate() {
+            let rest = hanging(&bones, side);
+            let target = if goal.reach == side {
+                // 伸到那一侧的字面上，山坡低就伸得低一些。
+                let x = side * 15.;
+                let drop = self.lift - scene.height_at_narrow(self.x + x);
+                (x, drop.clamp(-9., 7.) - 1.)
+            } else if goal.holding && side != self.side() {
+                (bones.shoulder.0 + side * 11.5, bones.shoulder.1 + 0.5)
+            } else {
+                rest
+            };
+            let hand = &mut self.hands[i];
+            hand[0].follow(target.0 - rest.0, 17., 0.85, dt);
+            hand[1].follow(target.1 - rest.1, 17., 0.85, dt);
+        }
+    }
+
+    /// 手此刻在哪，够不着时停在手臂最长处。
+    fn hand(&self, side: f32) -> Spot {
+        let bones = self.bones();
+        let rest = hanging(&bones, side);
+        let hand = self.hands[usize::from(side > 0.)];
+        let shoulder = bones.shoulder;
+        let arm = (
+            rest.0 + hand[0].value - shoulder.0,
+            rest.1 + hand[1].value - shoulder.1,
+        );
+        let share = (REACH / arm.0.hypot(arm.1).max(0.001)).min(1.);
+        (shoulder.0 + arm.0 * share, shoulder.1 + arm.1 * share)
+    }
+
+    /// 正在捡字的是哪一边；抛的时候沿用最后一次的。
+    fn side(&self) -> f32 {
+        let turn = self.act.map_or(0, |time| bend_at(time).0);
+        SIDES[turn] * self.flip()
+    }
+
+    /// 捡来的字托在另一只手上；举手时跟着送到头顶。
+    fn bundle(&self) -> Spot {
+        let side = -self.side();
+        let hand = self.hand(side);
+        let up = self.raised();
+        (
+            (hand.0 + side * 5.) * (1. - up),
+            mix(hand.1 - 6., -(HEIGHT + 4.), up),
+        )
+    }
+
+    fn raised(&self) -> f32 {
+        self.arms * self.arms * (3. - 2. * self.arms)
+    }
+
+    fn bones(&self) -> Bones {
+        let bend = self.bend.value;
+        // 弯腰时屁股往反方向坐，重心才稳。
+        let hip = (-bend * 1.8, -HIP + self.crouch.value);
+        let along = |from: Spot, angle: f32, length: f32| {
+            (from.0 + angle.sin() * length, from.1 - angle.cos() * length)
+        };
+        let neck = along(hip, bend, TORSO);
+        // 头比身子弯得少，好看清前面。
+        let tilt = bend * 0.55 + self.tilt.value;
+        Bones {
+            hip,
+            neck,
+            shoulder: along(hip, bend, TORSO - 3.),
+            head: along(neck, tilt, HEAD_UP),
+            tilt,
+        }
+    }
+
+    /// 身上某一点在窗口里的位置。
+    fn in_window(&self, at: Spot, floor: f32) -> Spot {
+        let (sin, cos) = self.lean.sin_cos();
+        (
+            self.x + at.0 * cos - at.1 * sin,
+            floor - self.lift + 1. + at.0 * sin + at.1 * cos,
+        )
     }
 
     pub fn is_active(&self) -> bool {
-        self.walking
+        self.act.is_some()
+            || self.walking
             || self.raising
             || self.arms > 0.
             || self.blink > 0.
             || self.smile > 0.
             || self.lean != 0.
             || self.lift_speed != 0.
+            || !self.is_neutral()
+    }
+
+    fn is_neutral(&self) -> bool {
+        let face = [self.yaw, self.pitch, self.tilt, self.flame];
+        let body = [self.bend, self.crouch];
+        let hands = self.hands.into_iter().flatten();
+        let mut joints = face.into_iter().chain(body).chain(hands);
+        joints.all(|joint| joint.is_still(0.))
     }
 
     /// 眼睛张开的程度：眨眼时先合上再睁开。
@@ -145,11 +503,23 @@ impl Xhot {
         }
     }
 
-    /// 画在脚底位于 `(x, floor - lift)` 的地方。
-    pub fn paint(&self, floor: f32, theme: &Theme, opacity: f32, window: &mut Window, cx: &App) {
+    /// 先画身子和四肢，手里的字夹在身子和头之间，不会挡住脸。
+    pub fn paint_body(&self, floor: f32, theme: &Theme, opacity: f32, window: &mut Window) {
+        self.paint_limbs(&self.bones(), floor, theme.text.opacity(opacity), window);
+    }
+
+    /// 脚底位于 `(x, floor - lift)` 时的头。
+    pub fn paint_head(
+        &self,
+        floor: f32,
+        theme: &Theme,
+        opacity: f32,
+        window: &mut Window,
+        cx: &App,
+    ) {
         let dark = theme.appearance == Appearance::Dark;
         let (body, rim, eyes): (Hsla, Hsla, Hsla) = if dark {
-            (theme.text, rgb(0x8E8E93).into(), rgb(0x161618).into())
+            (theme.text, rgb(0x8E8E93).into(), theme.background)
         } else {
             (
                 rgb(0x000000).into(),
@@ -157,27 +527,23 @@ impl Xhot {
                 rgb(0xFFFFFF).into(),
             )
         };
-        let foot = (self.x, floor - self.lift + 1.);
-        let (sin, cos) = self.lean.sin_cos();
-        let at = |x: f32, y: f32| {
-            point(
-                px(foot.0 + x * cos - y * sin),
-                px(foot.1 + x * sin + y * cos),
-            )
+        let bones = self.bones();
+        let dpr = window.scale_factor();
+        let scaled = |x: f32, y: f32| point(ScaledPixels(x * dpr), ScaledPixels(y * dpr));
+        let head = self.in_window(bones.head, floor);
+        // 以下巴为轴，把火苗推歪；扭头时脸侧过去，整个头略微收窄。
+        let chin = (940. - MIDDLE.1) * UNIT;
+        let sway = self.flame.value;
+        let sway = TransformationMatrix {
+            rotation_scale: [[1., -sway], [0., 1.]],
+            translation: [sway * chin * dpr, 0.],
         };
-
-        self.paint_limbs(at, theme.text.opacity(opacity), window);
-        let head = at(0., -(NECK + HEAD / 2. - 3.));
-        let head = (f32::from(head.x), f32::from(head.y));
-        let mut layer = |name: &'static str, svg: &'static str, color: Hsla, squash: f32| {
-            let dpr = window.scale_factor();
-            let scaled = |x: f32, y: f32| point(ScaledPixels(x * dpr), ScaledPixels(y * dpr));
-            let transform = TransformationMatrix::unit()
-                .translate(scaled(head.0, head.1))
-                .rotate(radians(self.lean))
-                .translate(scaled(0., EYE_DROP))
-                .scale(size(1., squash))
-                .translate(scaled(-HEAD / 2., -HEAD / 2. - EYE_DROP));
+        let narrow = 1. - 0.07 * self.yaw.value.sin().abs();
+        let head = TransformationMatrix::unit()
+            .translate(scaled(head.0, head.1))
+            .rotate(radians(self.lean + bones.tilt))
+            .compose(sway);
+        let mut layer = |name: &'static str, svg: &'static str, color: Hsla, transform| {
             let painted = window.paint_svg(
                 Bounds::new(Point::default(), size(px(HEAD), px(HEAD))),
                 SharedString::from(name),
@@ -190,43 +556,61 @@ impl Xhot {
                 eprintln!("画 XHot 失败：{error}");
             }
         };
-        layer("xhot/body", BODY_SVG, body, 1.);
-        layer("xhot/rim", RIM_SVG, rim, 1.);
-        if self.smile > 0. {
-            layer("xhot/smile", SMILE_SVG, eyes, 1.);
+        let corner = scaled(-HEAD / 2., -HEAD / 2.);
+        let whole = head.scale(size(narrow, 1.)).translate(corner);
+        layer("xhot/body", BODY_SVG, body, whole);
+        layer("xhot/rim", RIM_SVG, rim, whole);
+        let smiling = self.smile > 0.;
+        let pair = if smiling {
+            [
+                ("xhot/smile-o", O_SMILE_SVG, 388.),
+                ("xhot/smile-k", K_SMILE_SVG, 636.),
+            ]
         } else {
-            layer("xhot/eyes", EYES_SVG, eyes, self.openness());
+            [("xhot/o", O_SVG, 388.4), ("xhot/k", K_SVG, 634.)]
+        };
+        for (name, svg, x) in pair {
+            let eye = Eye::seen(x, self.yaw.value, self.pitch.value);
+            let squash = if smiling { 1. } else { self.openness() };
+            let transform = head
+                .translate(scaled(eye.at.0, eye.at.1))
+                .scale(size(eye.scale.0, eye.scale.1 * squash))
+                .translate(scaled(
+                    -(x - MIDDLE.0) * UNIT - HEAD / 2.,
+                    -(FACE.1 - MIDDLE.1) * UNIT - HEAD / 2.,
+                ));
+            layer(name, svg, eyes.opacity(eye.opacity), transform);
         }
     }
 
-    fn paint_limbs(
-        &self,
-        at: impl Fn(f32, f32) -> Point<Pixels>,
-        color: Hsla,
-        window: &mut Window,
-    ) {
-        let raised = self.arms * self.arms * (3. - 2. * self.arms);
-        let mix = |down: f32, up: f32| down + (up - down) * raised;
+    fn paint_limbs(&self, bones: &Bones, floor: f32, color: Hsla, window: &mut Window) {
+        let raised = self.raised();
         let swing = self.stride.sin() * 3.5;
-        let shoulder = -(NECK - 3.);
-        let mut lines = vec![vec![(0., -NECK), (0., -HIP)]];
+        let mut lines = vec![vec![bones.neck, bones.hip]];
         for side in [-1., 1.] {
-            let foot = side * (3.8 - swing.abs() * 0.3) + swing * side;
-            lines.push(vec![(0., -HIP), (foot, 0.)]);
-            // 手垂在身侧；举起时绕到火苗两旁。
-            lines.push(vec![
-                (0., shoulder),
-                (side * mix(4.5, 15.5), shoulder + mix(3.5, -1.)),
-                (side * mix(6.5, 19.), shoulder + mix(7.5, -12.)),
-            ]);
+            let foot = (side * (3.8 - swing.abs() * 0.3) + swing * side, 0.);
+            let knee = elbow(bones.hip, foot, HIP + 0.4, side);
+            lines.push(vec![bones.hip, knee, foot]);
+            // 举起时绕到火苗两旁。
+            let shoulder = bones.shoulder;
+            let hand = self.hand(side);
+            let bent = elbow(shoulder, hand, 10.6, side);
+            let up = |down: Spot, x: f32, y: f32| {
+                (
+                    mix(down.0, shoulder.0 + side * x, raised),
+                    mix(down.1, shoulder.1 + y, raised),
+                )
+            };
+            lines.push(vec![shoulder, up(bent, 15.5, -1.), up(hand, 19., -12.)]);
         }
         for line in lines {
             let mut path = PathBuilder::stroke(px(LIMB));
-            for (i, (x, y)) in line.into_iter().enumerate() {
+            for (i, at) in line.into_iter().enumerate() {
+                let (x, y) = self.in_window(at, floor);
                 if i == 0 {
-                    path.move_to(at(x, y));
+                    path.move_to(point(px(x), px(y)));
                 } else {
-                    path.line_to(at(x, y));
+                    path.line_to(point(px(x), px(y)));
                 }
             }
             if let Ok(path) = path.build() {
@@ -234,6 +618,54 @@ impl Xhot {
             }
         }
     }
+}
+
+/// 一只眼睛转过一定角度后，看上去在哪、多宽。
+struct Eye {
+    /// 相对头部图中心。
+    at: Spot,
+    scale: Spot,
+    opacity: f32,
+}
+
+impl Eye {
+    /// `x` 是这只眼睛正脸时的横坐标。
+    fn seen(x: f32, yaw: f32, pitch: f32) -> Self {
+        let rest = ((x - FACE.0) / FACE_RADIUS).asin();
+        let turned = rest + yaw;
+        let depth = turned.cos() * pitch.cos();
+        Self {
+            at: (
+                (FACE.0 + FACE_RADIUS * turned.sin() * pitch.cos() - MIDDLE.0) * UNIT,
+                (FACE.1 + FACE_RADIUS * pitch.sin() - MIDDLE.1) * UNIT,
+            ),
+            scale: (turned.cos().max(0.05) / rest.cos(), pitch.cos()),
+            // 转到侧面背后时淡出。
+            opacity: ((depth - 0.1) / 0.2).clamp(0., 1.),
+        }
+    }
+}
+
+/// 手自然垂下时的位置。
+fn hanging(bones: &Bones, side: f32) -> Spot {
+    (bones.shoulder.0 + side * 6.5, bones.shoulder.1 + 7.5)
+}
+
+/// 两段一样长、总长 `length` 的肢体，关节朝 `side` 那边弯。
+fn elbow(from: Spot, to: Spot, length: f32, side: f32) -> Spot {
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let distance = dx.hypot(dy).max(0.001);
+    let out = (length * length - distance * distance).max(0.).sqrt() / 2.;
+    let normal = (dy / distance, -dx / distance);
+    let sign = if normal.0 * side < 0. { -1. } else { 1. };
+    (
+        (from.0 + to.0) / 2. + normal.0 * out * sign,
+        (from.1 + to.1) / 2. + normal.1 * out * sign,
+    )
+}
+
+fn mix(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
 }
 
 /// 带阻尼的弹簧；足够接近时直接停在目标上，好让画面停止重绘。
@@ -259,11 +691,11 @@ mod tests {
         let pile = job();
         scene.arrive(pile);
         let mut xhot = Xhot::default();
-        rest(&scene, &mut xhot);
+        rest(&mut scene, &mut xhot);
         (scene, xhot)
     }
 
-    fn rest(scene: &Scene, xhot: &mut Xhot) {
+    fn rest(scene: &mut Scene, xhot: &mut Xhot) {
         for _ in 0..600 {
             xhot.update(FRAME, 380., scene);
             if !xhot.is_active() {
@@ -282,18 +714,18 @@ mod tests {
 
     #[test]
     fn every_gesture_ends() {
-        let (scene, mut xhot) = stage();
-        xhot.blink();
+        let (mut scene, mut xhot) = stage();
+        xhot.blink = BLINK;
         assert!(xhot.is_active());
-        rest(&scene, &mut xhot);
+        rest(&mut scene, &mut xhot);
         xhot.smile();
-        rest(&scene, &mut xhot);
+        rest(&mut scene, &mut xhot);
         for _ in 0..30 {
             xhot.shake(3.);
-            xhot.update(FRAME, 380., &scene);
+            xhot.update(FRAME, 380., &mut scene);
             assert!(xhot.lean.abs() <= MAX_LEAN);
         }
-        rest(&scene, &mut xhot);
+        rest(&mut scene, &mut xhot);
         assert_eq!(xhot.lean, 0.);
     }
 
@@ -304,7 +736,7 @@ mod tests {
         let mut highest: f32 = 0.;
         while scene.is_returning() {
             scene.advance(FRAME, &HashMap::new());
-            xhot.update(FRAME, 380., &scene);
+            xhot.update(FRAME, 380., &mut scene);
             highest = highest.max(xhot.arms);
         }
         assert_eq!(highest, 1.);
@@ -316,5 +748,70 @@ mod tests {
         assert_eq!(xhot.openness(), 1.);
         xhot.blink = BLINK / 2.;
         assert!(xhot.openness() < 0.2);
+    }
+
+    #[test]
+    fn a_whole_performance_picks_letters_and_throws_them_back() {
+        let (mut scene, mut xhot) = stage();
+        let count = scene.letter_count();
+        for _ in 0..2 {
+            xhot.perform();
+            let (mut most, mut left, mut right) = (0, 0f32, 0f32);
+            let mut time = 0.;
+            while xhot.is_performing() {
+                scene.advance(FRAME, &HashMap::new());
+                xhot.update(FRAME, 380., &mut scene);
+                time += FRAME;
+                most = most.max(scene.carried_count());
+                left = left.min(xhot.yaw.value);
+                right = right.max(xhot.yaw.value);
+                assert_eq!(scene.letter_count() + scene.carried_count(), count);
+            }
+            assert!((time - CURTAIN).abs() < 0.1);
+            assert!(most >= 6, "只捡到 {most} 个");
+            assert!(left < -0.6 && right > 0.6, "扭头 {left} 到 {right}");
+            assert_eq!(scene.carried_count(), 0);
+            while scene.is_active() || xhot.is_active() {
+                scene.advance(FRAME, &HashMap::new());
+                xhot.update(FRAME, 380., &mut scene);
+            }
+            assert!(xhot.is_neutral());
+        }
+    }
+
+    #[test]
+    fn interrupting_at_any_moment_returns_every_letter() {
+        for moment in [0.9, 4., 6.5, 8.9, TOSS + 0.2, TOSS + 1.] {
+            let (mut scene, mut xhot) = stage();
+            let count = scene.letter_count();
+            xhot.perform();
+            for _ in 0..(moment / FRAME) as usize {
+                scene.advance(FRAME, &HashMap::new());
+                xhot.update(FRAME, 380., &mut scene);
+            }
+            xhot.interrupt(&mut scene);
+            assert!(!xhot.is_performing());
+            assert_eq!(scene.letter_count(), count, "在第 {moment} 秒打断");
+            for _ in 0..600 {
+                scene.advance(FRAME, &HashMap::new());
+                xhot.update(FRAME, 380., &mut scene);
+            }
+            assert!(
+                !scene.is_active() && !xhot.is_active(),
+                "第 {moment} 秒打断后没停下"
+            );
+        }
+    }
+
+    #[test]
+    fn eyes_turn_like_a_face_on_a_ball() {
+        let rest = Eye::seen(388.4, 0., 0.);
+        assert!((rest.at.0 - (388.4 - MIDDLE.0) * UNIT).abs() < 1e-3);
+        assert!((rest.scale.0 - 1.).abs() < 1e-3);
+        // 向右看：两眼都右移，远的那只更窄。
+        let near = Eye::seen(388.4, 0.7, 0.);
+        let far = Eye::seen(634., 0.7, 0.);
+        assert!(near.at.0 > rest.at.0 && far.scale.0 < near.scale.0);
+        assert!(Eye::seen(634., 1.4, 0.).opacity == 0.);
     }
 }

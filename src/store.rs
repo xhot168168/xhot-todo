@@ -317,7 +317,7 @@ mod tests {
         let settings = Settings {
             lang: Some(Lang::En),
             appearance: Some(Appearance::Dark),
-            accent: Accent::Custom(0x2F6FED),
+            accent: Accent::Blue,
             pinned: true,
         };
         store.set_settings(settings);

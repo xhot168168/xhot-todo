@@ -12,9 +12,6 @@ macro_rules! icon {
 
 pub const PIN: &str =
     icon!(r#"<path d="M9 3.5h6M10 3.5v5.2L7 13v1.8h10V13l-3-4.3V3.5M12 14.8v6"/>"#);
-pub const SETTINGS: &str = icon!(
-    r#"<path d="M4 7.5h7M17 7.5h3M4 16.5h3M13 16.5h7"/><circle cx="14" cy="7.5" r="2.7"/><circle cx="10" cy="16.5" r="2.7"/>"#
-);
 pub const PLUS: &str = icon!(r#"<path d="M12 5.5v13M5.5 12h13"/>"#);
 pub const PREVIOUS: &str = icon!(r#"<path d="M14.5 6 8.5 12l6 6"/>"#);
 pub const NEXT: &str = icon!(r#"<path d="m9.5 6 6 6-6 6"/>"#);

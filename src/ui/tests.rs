@@ -129,53 +129,39 @@ fn five_quick_completions_can_all_be_undone(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn settings_panel_renders_in_every_state(cx: &mut TestAppContext) {
-    let mut it = Fixture::new("settings", Settings::default(), cx);
+fn palette_opens_and_closes_on_choice(cx: &mut TestAppContext) {
+    let mut it = Fixture::new("palette", Settings::default(), cx);
     for lang in Lang::ALL {
         for appearance in [Appearance::Light, Appearance::Dark] {
-            for accent in [Accent::Ink, Accent::Custom(0x2F6FED)] {
-                it.update(|app, window, cx| {
-                    app.apply(
-                        Settings {
-                            lang: Some(lang),
-                            appearance: Some(appearance),
-                            accent,
-                            pinned: false,
-                        },
-                        cx,
-                    );
-                    app.toggle_settings(window, cx);
-                    let custom = matches!(accent, Accent::Custom(_));
-                    assert_eq!(app.panel.as_ref().unwrap().picker.is_some(), custom);
+            for accent in Accent::ALL {
+                it.update(|app, _, cx| {
+                    let settings = Settings {
+                        lang: Some(lang),
+                        appearance: Some(appearance),
+                        ..app.settings
+                    };
+                    app.apply(settings, cx);
+                    app.palette = true;
+                    cx.notify();
                 });
-                it.update(|app, window, cx| app.close_settings(window, cx));
+                it.update(|app, _, cx| app.choose_accent(accent, cx));
+                it.app.read_with(it.cx, |app, _| assert!(!app.palette));
+                let (store, _) = Store::open(&it.dir);
+                assert_eq!(store.settings().accent, accent);
             }
         }
     }
 }
 
 #[gpui::test]
-fn typing_hex_changes_the_accent(cx: &mut TestAppContext) {
-    let mut it = Fixture::new("hex", Settings::default(), cx);
-    it.update(|app, window, cx| app.toggle_settings(window, cx));
-    it.update(|app, window, cx| app.open_picker(window, cx));
-    let hex = it.app.read_with(it.cx, |app, _| {
-        app.panel
-            .as_ref()
-            .unwrap()
-            .picker
-            .as_ref()
-            .unwrap()
-            .hex()
-            .clone()
+fn dismissing_closes_the_palette(cx: &mut TestAppContext) {
+    let mut it = Fixture::new("palette-escape", Settings::default(), cx);
+    it.update(|app, _, cx| {
+        app.palette = true;
+        cx.notify();
     });
-    hex.update_in(it.cx, |hex, window, cx| {
-        hex.select_everything(cx);
-        hex.replace_text_in_range(None, "#C2478A", window, cx);
-    });
-    it.cx.run_until_parked();
-    let (store, _) = Store::open(&it.dir);
-    assert_eq!(store.settings().accent, Accent::Custom(0xC2478A));
+    it.cx.dispatch_action(Dismiss);
+    it.app.read_with(it.cx, |app, _| assert!(!app.palette));
 }
 
 #[gpui::test]

@@ -1,13 +1,15 @@
 //! 舞台：把文字山、飞行中的字、XHot 和撤销按钮画在列表之上，并按帧推进。
 
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, Context, Hsla, MouseDownEvent, MouseMoveEvent, PathBuilder, Pixels, Point,
-    ScaledPixels, SharedString, Size, TransformationMatrix, Window, canvas, div, point, prelude::*,
-    px, radians, size,
+    App, Bounds, Context, EntityId, Hsla, MouseDownEvent, MouseMoveEvent, PathBuilder, Pixels,
+    Point, ScaledPixels, SharedString, Size, TransformationMatrix, Window, canvas, div, point,
+    prelude::*, px, radians, size,
 };
 use jiff::civil::Date;
 
@@ -16,6 +18,7 @@ use super::widgets::{icon, pressable_on};
 use super::xhot::{self, Xhot};
 use super::{TodoApp, icons};
 use crate::scene::{PILE_SIZE, Scene, Sprite, falling_count};
+use crate::theme::blend;
 
 /// 撤销按钮出现后停留多久。
 const UNDO_STAY: Duration = Duration::from_secs(5);
@@ -24,9 +27,29 @@ const UNDO_SIDE: f32 = 28.;
 const UNDO_GAP: f32 = 6.;
 const UNDO_FADE: f32 = 0.18;
 const APPEAR: f32 = 0.3;
+/// 多久没有操作，XHot 开始闲时动作。
+const IDLE: Duration = Duration::from_millis(2500);
+/// 静止时多久看一次是否该开始。
+const IDLE_CHECK: Duration = Duration::from_millis(500);
+/// 闲时动作两次重绘至少隔多久：约 60 帧，留一点余量给刷新的抖动。
+const IDLE_FRAME: Duration = Duration::from_millis(14);
 const RING: f32 = 0.45;
 /// 鼠标离 XHot 多近时，拨动文字会让它摇晃。
 const SHAKE_REACH: f32 = 110.;
+
+/// 到 `due` 之后的第一次屏幕刷新时重绘 `view`，始终对齐刷新，不会忽快忽慢。
+fn redraw_at(due: Instant, turn: (Rc<Cell<u64>>, u64), view: EntityId, window: &Window) {
+    window.on_next_frame(move |window, cx| {
+        if turn.0.get() != turn.1 {
+            return;
+        }
+        if Instant::now() >= due {
+            cx.notify(view);
+        } else {
+            redraw_at(due, turn, view, window);
+        }
+    });
+}
 
 /// 圆环正从 `from` 变到当前完成度。
 struct RingShift {
@@ -49,6 +72,10 @@ pub struct Stage {
     undo_opacity: f32,
     hovering: bool,
     mouse: (f32, f32),
+    /// 用户最近一次操作。
+    touched: Instant,
+    /// 第几次推进，用来认出过期的重绘约定。
+    turn: Rc<Cell<u64>>,
 }
 
 impl Stage {
@@ -69,6 +96,8 @@ impl Stage {
             undo_opacity: 0.,
             hovering: false,
             mouse: (0., 0.),
+            touched: Instant::now(),
+            turn: Rc::default(),
         }
     }
 
@@ -100,8 +129,12 @@ impl Stage {
         if let Some(appeared) = &mut self.appeared {
             *appeared = (*appeared + dt / APPEAR).min(1.);
             active |= *appeared < 1.;
-            self.xhot.update(dt, width, &self.scene);
+            self.xhot.update(dt, width, &mut self.scene);
             active |= self.xhot.is_active();
+            if self.may_perform() {
+                self.xhot.perform();
+                active = true;
+            }
 
             let goal = self.scene.peak().1 + xhot::HEIGHT + 6.;
             let reserve = self.reserve.get_or_insert(goal);
@@ -121,6 +154,21 @@ impl Stage {
         active |= !self.rings.is_empty();
         self.last_frame = active.then_some(now);
         active
+    }
+
+    /// 用户歇手一会儿、一切都停下来以后，XHot 才开始闲时动作。
+    fn may_perform(&self) -> bool {
+        self.appeared == Some(1.)
+            && self.touched.elapsed() > IDLE
+            && self.undo_opacity == 0.
+            && !self.scene.is_active()
+            && !self.xhot.is_active()
+    }
+
+    /// 用户有操作：打断闲时动作，重新计时。
+    fn touch(&mut self) {
+        self.touched = Instant::now();
+        self.xhot.interrupt(&mut self.scene);
     }
 
     /// 撤销按钮的中心。
@@ -181,14 +229,27 @@ struct Shape {
 }
 
 impl Shape {
+    /// 描一圈底色再画，叠在一起也分得清每个字。
+    fn paint_outlined(&self, color: Hsla, edge: Hsla, window: &mut Window, cx: &App) {
+        for (dx, dy) in [(-1., -1.), (1., -1.), (-1., 1.), (1., 1.)] {
+            let center = (self.center.0 + dx, self.center.1 + dy);
+            self.paint_at(center, edge, window, cx);
+        }
+        self.paint(color, window, cx);
+    }
+
     fn paint(&self, color: Hsla, window: &mut Window, cx: &App) {
+        self.paint_at(self.center, color, window, cx);
+    }
+
+    fn paint_at(&self, center: (f32, f32), color: Hsla, window: &mut Window, cx: &App) {
         let dpr = window.scale_factor();
         let scaled = |x: f32, y: f32| point(ScaledPixels(x * dpr), ScaledPixels(y * dpr));
         // `paint_svg` 会把 bounds 取整到像素，直接用它定位，慢速移动时会抖。
         // 所以 bounds 固定在原点，位置全部放进变换矩阵。
         let (w, h) = (f32::from(self.size.width), f32::from(self.size.height));
         let transform = TransformationMatrix::unit()
-            .translate(scaled(self.center.0, self.center.1))
+            .translate(scaled(center.0, center.1))
             .rotate(radians(self.angle))
             .scale(size(self.scale, self.scale))
             .translate(scaled(-w / 2., -h / 2.));
@@ -207,7 +268,7 @@ impl Shape {
 }
 
 impl TodoApp {
-    /// 在后台算好开场的山，再开始眨眼。
+    /// 在后台算好开场的山，之后等着开始闲时动作。
     pub(super) fn start_stage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let job = self.stage.scene.prepare(self.lang, self.done_letters());
         let pile = cx.background_executor().spawn(async move { job() });
@@ -221,17 +282,15 @@ impl TodoApp {
             if ready.is_err() {
                 return;
             }
-            for i in 0u64.. {
-                // 间隔不固定才自然。
-                let pause = Duration::from_millis(11_000 + i * 2_300 % 5_000);
-                cx.background_executor().timer(pause).await;
-                let blinked = this.update_in(cx, |this, window, cx| {
-                    if window.is_window_active() {
-                        this.stage.xhot.blink();
+            // 开演后由逐帧重绘接着推进，这里只负责在静止时叫醒它。
+            loop {
+                cx.background_executor().timer(IDLE_CHECK).await;
+                let checked = this.update(cx, |this, cx| {
+                    if this.stage.may_perform() {
                         cx.notify();
                     }
                 });
-                if blinked.is_err() {
+                if checked.is_err() {
                     return;
                 }
             }
@@ -272,11 +331,27 @@ impl TodoApp {
         Some((self.stage.ring_share(date, progress), color))
     }
 
-    pub(super) fn tick_stage(&mut self, window: &Window) {
+    pub(super) fn tick_stage(&mut self, window: &Window, cx: &Context<Self>) {
         let can_undo = self.store.latest_done(self.selected).is_some();
-        if self.stage.tick(window.viewport_size(), can_undo) {
-            window.request_animation_frame();
+        let shifting = self.tick_theme();
+        let active = self.stage.tick(window.viewport_size(), can_undo);
+        // 换一个编号，之前约好的重绘随之作废，免得几条约定叠在一起越画越勤。
+        let turn = self.stage.turn.get() + 1;
+        self.stage.turn.set(turn);
+        if !active && !shifting {
+            return;
         }
+        if shifting || !self.stage.xhot.is_performing() {
+            window.request_animation_frame();
+            return;
+        }
+        // 闲时动作会一直循环，画得省一些。窗口不在前台时，GPUI 自己会再降到 30 帧。
+        redraw_at(
+            Instant::now() + IDLE_FRAME,
+            (self.stage.turn.clone(), turn),
+            cx.entity_id(),
+            window,
+        );
     }
 
     /// 刚完成一条：XHot 笑一下，头顶的撤销按钮停留几秒。
@@ -310,6 +385,14 @@ impl TodoApp {
         self.offer_undo(cx);
     }
 
+    /// 任何操作都会打断闲时动作。
+    pub(super) fn touch(&mut self, cx: &mut Context<Self>) {
+        if self.stage.xhot.is_performing() {
+            cx.notify();
+        }
+        self.stage.touch();
+    }
+
     pub(super) fn on_mouse_move(
         &mut self,
         event: &MouseMoveEvent,
@@ -319,7 +402,10 @@ impl TodoApp {
         let at = (f32::from(event.position.x), f32::from(event.position.y));
         let height = f32::from(window.viewport_size().height);
         let before = std::mem::replace(&mut self.stage.mouse, at);
-        if self.panel.is_some() {
+        if at != before {
+            self.touch(cx);
+        }
+        if self.palette {
             self.stage.scene.stop_stirring();
             return;
         }
@@ -350,10 +436,7 @@ impl TodoApp {
     ) {
         let at = (f32::from(event.position.x), f32::from(event.position.y));
         let height = f32::from(window.viewport_size().height);
-        if self.panel.is_none()
-            && !self.stage.is_over_xhot(at, height)
-            && self.stage.scene.burst(at)
-        {
+        if !self.palette && !self.stage.is_over_xhot(at, height) && self.stage.scene.burst(at) {
             let away = self.stage.xhot.x() - at.0;
             let near = 1. - (away.abs() / SHAKE_REACH).min(1.);
             self.stage.xhot.shake(away.signum() * 3.5 * near);
@@ -369,6 +452,8 @@ impl TodoApp {
         let (flying, threads) = self.stage.scene.flying(&self.stage.rows.borrow());
         let pile = self.stage.shapes(pile.into_iter(), opacity);
         let flying = self.stage.shapes(flying.into_iter(), 1.);
+        let carried: Vec<Sprite> = self.stage.scene.carried_sprites().collect();
+        let carried = self.stage.shapes(carried.into_iter(), 1.);
         // 画的时候才用得到的姿势，拷一份进去，不必借用整个窗口状态。
         let xhot = self.stage.appeared.map(|_| self.stage.xhot.clone());
         canvas(
@@ -379,7 +464,11 @@ impl TodoApp {
                     shape.paint(theme.text, window, cx);
                 }
                 if let Some(xhot) = &xhot {
-                    xhot.paint(floor, &theme, opacity, window, cx);
+                    xhot.paint_body(floor, &theme, opacity, window);
+                    for shape in &carried {
+                        shape.paint_outlined(theme.text, theme.background, window, cx);
+                    }
+                    xhot.paint_head(floor, &theme, opacity, window, cx);
                 }
                 for thread in &threads {
                     let mut line = PathBuilder::stroke(px(1.));
@@ -437,17 +526,4 @@ impl TodoApp {
                 ),
         )
     }
-}
-
-/// 在 RGB 里混合：从红到绿会经过黄，不会绕色相环。
-fn blend(from: Hsla, to: Hsla, t: f32) -> Hsla {
-    let (a, b) = (gpui::Rgba::from(from), gpui::Rgba::from(to));
-    let mix = |a: f32, b: f32| a + (b - a) * t;
-    gpui::Rgba {
-        r: mix(a.r, b.r),
-        g: mix(a.g, b.g),
-        b: mix(a.b, b.b),
-        a: mix(a.a, b.a),
-    }
-    .into()
 }

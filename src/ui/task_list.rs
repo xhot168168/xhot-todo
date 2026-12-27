@@ -13,6 +13,7 @@ use super::title::{Layer, Title};
 use super::widgets::{icon, icon_button, pressable};
 use super::{TodoApp, icons};
 use crate::store::{MAX_TITLE, Task};
+use crate::theme::blend;
 
 const ROW: f32 = 40.;
 const FADE: Duration = Duration::from_millis(180);
@@ -131,7 +132,9 @@ impl TodoApp {
         self.shift_ring(date);
         self.store.set_done(id, done);
         if done {
-            self.stage.scene.complete(id, &title);
+            let rows = self.stage.rows.borrow();
+            self.stage.scene.complete(id, &title, rows.get(&id));
+            drop(rows);
             self.stage.xhot.smile();
             self.offer_undo(cx);
         } else {
@@ -294,14 +297,26 @@ impl TodoApp {
             colors: colors.clone(),
             rows: self.stage.rows.clone(),
         };
+        let (length, heat) = self.stage.scene.strike(task.id, done);
+        let strike = (length > 0.).then(|| {
+            let color = blend(self.theme.done, self.theme.text, heat);
+            div().absolute().inset_0().child(Title {
+                colors: vec![color],
+                ..layer(Layer::Strike(length))
+            })
+        });
         div().flex_1().min_w_0().pl(px(4.)).child(
-            div().relative().child(layer(Layer::Text)).child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .opacity(if faded { 0.45 } else { 1. })
-                    .child(layer(Layer::Emoji)),
-            ),
+            div()
+                .relative()
+                .child(layer(Layer::Text))
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .opacity(if faded { 0.45 } else { 1. })
+                        .child(layer(Layer::Emoji)),
+                )
+                .children(strike),
         )
     }
 

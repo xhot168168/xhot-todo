@@ -11,12 +11,12 @@ macro_rules! shortcut {
     };
 }
 
-mod color_picker;
 mod icons;
+mod palette;
 mod pin;
 mod ripple;
-mod settings;
 mod stage;
+mod sun_moon;
 mod task_list;
 #[cfg(test)]
 mod tests;
@@ -28,7 +28,7 @@ mod widgets;
 mod xhot;
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     App, Bounds, Context, FocusHandle, KeyBinding, Menu, MenuItem, MouseButton, OsAction, Pixels,
@@ -37,6 +37,7 @@ use gpui::{
 };
 use jiff::civil::Date;
 
+use self::sun_moon::SunMoon;
 use crate::i18n::{Lang, Texts};
 use crate::store::{Frame, Settings, Store, Task};
 use crate::theme::{Appearance, Theme};
@@ -51,9 +52,11 @@ const FONT: &str = if cfg!(target_os = "macos") {
 };
 /// 窗口停止移动多久后才保存位置。
 const FRAME_DELAY: Duration = Duration::from_millis(400);
+/// 换主题时颜色过渡多久，秒。
+const THEME_SHIFT: f32 = 0.22;
 const DAY_CHECK: Duration = Duration::from_secs(20);
 
-actions!(xhot_todo, [Quit, Hide, ToggleSettings, Dismiss]);
+actions!(xhot_todo, [Quit, Hide, Dismiss]);
 
 /// 打开主窗口。`backup` 是损坏的旧数据被挪到的位置。
 pub fn open(store: Store, backup: Option<PathBuf>, cx: &mut App) {
@@ -61,7 +64,6 @@ pub fn open(store: Store, backup: Option<PathBuf>, cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new(shortcut!("q"), Quit, None),
         KeyBinding::new(shortcut!("w"), Quit, None),
-        KeyBinding::new(shortcut!(","), ToggleSettings, None),
         KeyBinding::new("escape", Dismiss, Some("TodoApp")),
     ]);
     #[cfg(target_os = "macos")]
@@ -126,17 +128,21 @@ fn initial_bounds(store: &Store, cx: &App) -> (Bounds<Pixels>, Option<gpui::Disp
 
 pub struct TodoApp {
     store: Store,
-    /// 正在使用的设置。调色盘拖动时先于磁盘，松手才保存。
     settings: Settings,
     system: Appearance,
     lang: Lang,
+    /// 此刻显示的配色，换主题时从旧的平滑过渡到 `target`。
     theme: Theme,
+    target: Theme,
+    theme_shift: Option<(Theme, Instant)>,
+    sun_moon: SunMoon,
     today: Date,
     selected: Date,
     editor: Option<task_list::Editor>,
     /// 已删除、正在淡出的任务。
     leaving: Vec<Task>,
-    panel: Option<settings::Panel>,
+    /// 主题色那一排是否展开。
+    palette: bool,
     backup: Option<PathBuf>,
     /// 按住了标题栏，移动时开始拖窗口。
     dragging_window: bool,
@@ -156,17 +162,21 @@ impl TodoApp {
         let settings = store.settings();
         let system = system_appearance(window);
         let today = week::today();
+        let theme = Theme::new(settings.appearance.unwrap_or(system), settings.accent);
         let mut this = Self {
             store,
             settings,
             system,
             lang: settings.lang.unwrap_or_else(Lang::system),
-            theme: Theme::new(settings.appearance.unwrap_or(system), settings.accent),
+            theme,
+            target: theme,
+            theme_shift: None,
+            sun_moon: SunMoon::new(theme.appearance == Appearance::Light),
             today,
             selected: today,
             editor: None,
             leaving: Vec::new(),
-            panel: None,
+            palette: false,
             backup,
             dragging_window: false,
             focus: cx.focus_handle(),
@@ -228,8 +238,26 @@ impl TodoApp {
 
     fn refresh_theme(&mut self, cx: &mut Context<Self>) {
         let appearance = self.settings.appearance.unwrap_or(self.system);
-        self.theme = Theme::new(appearance, self.settings.accent);
+        let target = Theme::new(appearance, self.settings.accent);
+        if target != self.target {
+            self.target = target;
+            self.theme_shift = Some((self.theme, Instant::now()));
+            self.sun_moon.set(appearance == Appearance::Light);
+        }
         cx.notify();
+    }
+
+    /// 推进换主题的过渡。返回是否还在变。
+    fn tick_theme(&mut self) -> bool {
+        if let Some((from, since)) = self.theme_shift {
+            let t = (since.elapsed().as_secs_f32() / THEME_SHIFT).min(1.);
+            self.theme = from.blend(&self.target, t);
+            if t >= 1. {
+                self.theme = self.target;
+                self.theme_shift = None;
+            }
+        }
+        self.theme_shift.is_some() || self.sun_moon.is_moving()
     }
 
     /// 换上新设置并保存。
@@ -302,7 +330,7 @@ impl TodoApp {
 
 impl Render for TodoApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.tick_stage(window);
+        self.tick_stage(window, cx);
         let theme = self.theme;
         div()
             .size_full()
@@ -316,12 +344,10 @@ impl Render for TodoApp {
             .line_height(px(22.))
             .key_context("TodoApp")
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &ToggleSettings, window, cx| {
-                this.toggle_settings(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
-                this.close_settings(window, cx);
-            }))
+            .on_action(cx.listener(|this, _: &Dismiss, _, cx| this.close_palette(cx)))
+            .capture_key_down(cx.listener(|this, _, _, cx| this.touch(cx)))
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.touch(cx)))
+            .on_scroll(cx.listener(|this, _, _, cx| this.touch(cx)))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .child(self.render_titlebar(cx))
@@ -339,7 +365,7 @@ impl Render for TodoApp {
             .child(self.render_tasks(cx))
             .child(self.render_stage())
             .children(self.render_undo(window, cx))
-            .children(self.render_settings(cx))
+            .children(self.render_palette(cx))
     }
 }
 
@@ -355,8 +381,6 @@ fn set_menus(lang: Lang, cx: &App) {
     let texts = lang.texts();
     cx.set_menus([
         Menu::new("xhot-todo").items([
-            MenuItem::action(texts.settings, ToggleSettings),
-            MenuItem::separator(),
             MenuItem::action(texts.hide, Hide),
             MenuItem::action(texts.quit, Quit),
         ]),

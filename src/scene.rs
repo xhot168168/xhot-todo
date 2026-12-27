@@ -20,9 +20,16 @@ const MAX_SHARE: f32 = 0.25;
 /// 从列表字号缩到山里字号用多久。
 const SHRINK: f32 = 0.4;
 
-/// 一个字接一个字松手，最多隔多久；字多时缩短，保证总时长。
-const RELEASE_GAP: f32 = 0.022;
-const RELEASE_TOTAL: f32 = 0.6;
+/// 删除线从左划到右：起步时间，加上每秒划过多少像素，总时长有上限。
+const STRIKE_BASE: f32 = 0.22;
+const STRIKE_SPEED: f32 = 450.;
+const STRIKE_MAX: f32 = 0.85;
+/// 划完后线的颜色从正常变灰用多久。
+const STRIKE_COOL: f32 = 0.3;
+/// 撤销时整条线缩回去用多久。
+const STRIKE_BACK: f32 = 0.32;
+/// 省略号里藏着的字一个接一个地掉，每个隔多久。
+const HIDDEN_GAP: f32 = 0.006;
 
 /// 撤销：从山里升到半空用多久。
 const RISE: f32 = 0.42;
@@ -45,6 +52,8 @@ type Point = (f32, f32);
 pub struct Row {
     /// 每个字的落笔点横坐标，没显示出来的字都落在省略号处。
     pub pens: Vec<f32>,
+    /// 显示出来的文字的右端。
+    pub end: f32,
     pub baseline: f32,
 }
 
@@ -90,6 +99,39 @@ enum Place {
         /// 离开半空、开始归位的时刻。
         leave: f32,
     },
+}
+
+/// 正在变长或缩回的删除线。长度是占整行文字的比例。
+#[derive(Clone, Copy, Debug)]
+struct Strike {
+    from: f32,
+    to: f32,
+    start: f32,
+    duration: f32,
+}
+
+impl Strike {
+    fn length(&self, now: f32) -> f32 {
+        let t = ((now - self.start) / self.duration.max(0.001)).clamp(0., 1.);
+        mix(self.from, self.to, t)
+    }
+
+    /// 1 是正在划，0 是已经凉下来、和灰色字一样。
+    fn heat(&self, now: f32) -> f32 {
+        1. - ((now - self.start - self.duration) / STRIKE_COOL).clamp(0., 1.)
+    }
+
+    fn is_over(&self, now: f32) -> bool {
+        now >= self.start + self.duration + STRIKE_COOL
+    }
+}
+
+/// XHot 捡在手里的一个字。
+#[derive(Clone, Copy, Debug)]
+struct Carried {
+    glyph: usize,
+    owner: Option<Owner>,
+    pose: Pose,
 }
 
 #[derive(Clone, Debug)]
@@ -148,6 +190,8 @@ pub struct Scene {
     now: f32,
     /// 正在播放动画的任务。
     shows: HashMap<u64, Vec<Letter>>,
+    strikes: HashMap<u64, Strike>,
+    carried: Vec<Carried>,
     ghosts: Vec<Ghost>,
     /// 换语言后等着倒下来的字。
     pouring: VecDeque<usize>,
@@ -170,6 +214,8 @@ impl Scene {
             height,
             now: 0.,
             shows: HashMap::new(),
+            strikes: HashMap::new(),
+            carried: Vec::new(),
             ghosts: Vec::new(),
             pouring: VecDeque::new(),
             pour_debt: 0.,
@@ -250,16 +296,31 @@ impl Scene {
         self.pile.set_width(width);
     }
 
-    /// 完成一条：从最后一个字开始依次松手。
-    pub fn complete(&mut self, task: u64, title: &str) {
+    /// 完成一条：删除线从左往右划过去，划到哪个字，哪个字就被戳落。
+    /// `row` 是这一行此刻的排版。
+    pub fn complete(&mut self, task: u64, title: &str, row: Option<&Row>) {
         let mut letters = self.letters(task, title, Place::Home);
-        let gap = RELEASE_GAP.min(RELEASE_TOTAL / letters.len().max(1) as f32);
-        let last = letters.len();
+        let (marks, width) = marks(letters.len(), row);
+        let whole = (STRIKE_BASE + width / STRIKE_SPEED).min(STRIKE_MAX);
+        let from = self.strike(task, false).0;
+        self.strikes.insert(
+            task,
+            Strike {
+                from,
+                to: 1.,
+                start: self.now,
+                duration: whole * (1. - from),
+            },
+        );
+        let mut hidden = 0;
         for (i, letter) in letters.iter_mut().enumerate() {
+            hidden += usize::from(i > 0 && marks[i] == marks[i - 1]);
             match letter.place {
                 Place::Home => {
                     letter.place = Place::Holding {
-                        until: self.now + gap * (last - 1 - i) as f32,
+                        until: self.now
+                            + whole * (marks[i] - from).max(0.)
+                            + hidden as f32 * HIDDEN_GAP,
                     };
                 }
                 // 撤销到一半又完成：还在半空的字从当前位置直接掉下去。
@@ -279,7 +340,18 @@ impl Scene {
 
     /// 撤销一条：字从山里升起，再从第一个字开始归位。
     pub fn undo(&mut self, task: u64, title: &str) {
+        self.let_go();
         let mut letters = self.letters(task, title, Place::Gone);
+        let from = self.strike(task, true).0;
+        self.strikes.insert(
+            task,
+            Strike {
+                from,
+                to: 0.,
+                start: self.now,
+                duration: STRIKE_BACK * from,
+            },
+        );
         let taken: HashMap<usize, Placed> = self.pile.take(task).into_iter().collect();
         let (peak, up) = self.pile.peak(14.);
         let count = letters.len().max(1);
@@ -339,10 +411,12 @@ impl Scene {
     /// 立即结束这条任务的动画，直接到最终状态。没落地的字不再出现。
     pub fn forget(&mut self, task: u64) {
         self.shows.remove(&task);
+        self.strikes.remove(&task);
     }
 
     /// 列表要换成别的日期了：还没松手的字立刻全部落下，飞在半空的淡出。
     pub fn leave_list(&mut self, rows: &HashMap<u64, Row>) {
+        self.strikes.clear();
         for (task, letters) in std::mem::take(&mut self.shows) {
             for (index, letter) in letters.iter().enumerate() {
                 let Some(glyph) = letter.glyph else { continue };
@@ -368,6 +442,7 @@ impl Scene {
 
     /// 换语言：旧字淡出，再倒入一座新语言的山。
     pub fn change_language(&mut self, lang: Lang, done: usize) {
+        self.let_go();
         while let Some(placed) = self.pile.pop_oldest() {
             self.fade(placed);
         }
@@ -439,10 +514,13 @@ impl Scene {
         if full && let Some(oldest) = self.pile.pop_oldest() {
             self.fade(oldest);
         }
-        let velocity = if from_row {
-            (40. + self.random.signed() * 25., 0.)
+        // 被线头从左边戳中：往右弹开，稍稍跳起，再翻着跟头落下。
+        let (velocity, spin) = if from_row {
+            let push = (95. + self.random.signed() * 35., -70.);
+            (push, 5. + self.random.signed() * 3.)
         } else {
-            (self.random.signed() * 60., 0.)
+            let random = self.random.signed();
+            ((random * 60., 0.), self.random.signed() * 3.5)
         };
         let letter = NewLetter {
             glyph,
@@ -451,7 +529,7 @@ impl Scene {
             angle: pose.angle,
             size: self.shapes.extent(glyph, PILE_SIZE),
             velocity,
-            spin: self.random.signed() * 3.5,
+            spin,
         };
         self.pile.push(letter, true);
     }
@@ -469,6 +547,107 @@ impl Scene {
             ghost.age += elapsed;
         }
         self.ghosts.retain(|ghost| ghost.age < GHOST);
+        let now = self.now;
+        self.strikes.retain(|_, strike| !strike.is_over(now));
+    }
+
+    /// 某条任务的删除线：长度占整行文字的比例，以及颜色有多醒目。
+    pub fn strike(&self, task: u64, done: bool) -> (f32, f32) {
+        self.strikes
+            .get(&task)
+            .map_or((if done { 1. } else { 0. }, 0.), |strike| {
+                (strike.length(self.now), strike.heat(self.now))
+            })
+    }
+
+    /// XHot 从窗口里的 `at` 附近捡起一个字。
+    pub fn pick(&mut self, at: Point, reach: f32) -> bool {
+        let picked = self.pile.pick((at.0, at.1 - self.height), reach);
+        if let Some((owner, placed)) = picked {
+            let sprite = self.pile_sprite(&placed);
+            self.carried.push(Carried {
+                glyph: placed.glyph,
+                owner,
+                pose: Pose {
+                    center: sprite.center,
+                    angle: sprite.angle,
+                    size: sprite.size,
+                },
+            });
+        }
+        picked.is_some()
+    }
+
+    /// 捡来的字跟着手走：最后 `fresh` 个还捏在 `hand` 里，其余托在 `bundle`。
+    pub fn carry(&mut self, elapsed: f32, hand: Point, bundle: Point, fresh: usize) {
+        let kept = self.carried.len().saturating_sub(fresh);
+        let follow = 1. - (-elapsed * 24.).exp();
+        for (i, letter) in self.carried.iter_mut().enumerate() {
+            let goal = if i < kept {
+                // 按黄金角一圈圈排开，聚成一小堆。
+                let (sin, cos) = (i as f32 * 2.4).sin_cos();
+                let radius = 3.9 * (i as f32).sqrt();
+                (
+                    bundle.0 + cos * radius,
+                    bundle.1 - i as f32 * 0.9 + sin * radius * 0.8,
+                )
+            } else {
+                (hand.0 + (i - kept) as f32 * 5. - 2., hand.1)
+            };
+            let pose = &mut letter.pose;
+            pose.center.0 += (goal.0 - pose.center.0) * follow;
+            pose.center.1 += (goal.1 - pose.center.1) * follow;
+            let tilt = (i as f32 * 1.7).sin() * 0.7;
+            pose.angle += shortest_turn(pose.angle, tilt) * follow * 0.4;
+        }
+    }
+
+    pub fn carried_count(&self) -> usize {
+        self.carried.len()
+    }
+
+    /// 像撒花一样把捡来的字全抛上天。
+    pub fn toss(&mut self) {
+        for letter in std::mem::take(&mut self.carried) {
+            let velocity = (
+                self.random.signed() * 230.,
+                -640. + self.random.signed() * 170.,
+            );
+            let spin = self.random.signed() * 14.;
+            self.put_back(letter, velocity, spin);
+        }
+    }
+
+    /// 被打断了：捡来的字就地松手。
+    pub fn let_go(&mut self) {
+        for letter in std::mem::take(&mut self.carried) {
+            let velocity = (self.random.signed() * 50., 0.);
+            let spin = self.random.signed() * 3.;
+            self.put_back(letter, velocity, spin);
+        }
+    }
+
+    fn put_back(&mut self, letter: Carried, velocity: Point, spin: f32) {
+        let Pose { center, angle, .. } = letter.pose;
+        let new = NewLetter {
+            glyph: letter.glyph,
+            owner: letter.owner,
+            center: (center.0, center.1 - self.height),
+            angle,
+            size: self.shapes.extent(letter.glyph, PILE_SIZE),
+            velocity,
+            spin,
+        };
+        self.pile.push_aged(new, SHRINK);
+    }
+
+    /// XHot 手里的字，画在它身前。
+    pub fn carried_sprites(&self) -> impl Iterator<Item = Sprite> + '_ {
+        self.carried.iter().map(|c| sprite(c.glyph, c.pose, 1.))
+    }
+
+    pub fn floor(&self) -> f32 {
+        self.height
     }
 
     fn release(&mut self, rows: &HashMap<u64, Row>) {
@@ -550,6 +729,7 @@ impl Scene {
     /// 还有东西在动，需要继续重绘。
     pub fn is_active(&self) -> bool {
         !self.shows.is_empty()
+            || !self.strikes.is_empty()
             || !self.ghosts.is_empty()
             || !self.pouring.is_empty()
             || !self.pile.is_settled()
@@ -646,6 +826,11 @@ impl Scene {
         self.pile.height_at(x, 3.)
     }
 
+    /// `x` 处表面的高度，供伸手去捡。
+    pub fn height_at_narrow(&self, x: f32) -> f32 {
+        self.pile.height_at(x, 1.)
+    }
+
     pub fn letter_count(&self) -> usize {
         self.pile.len()
     }
@@ -682,6 +867,31 @@ fn sprite(glyph: usize, pose: Pose, opacity: f32) -> Sprite {
         size: pose.size,
         opacity,
     }
+}
+
+/// 删除线划到整行的多少时碰到各个字的中间，以及整行有多宽。
+fn marks(count: usize, row: Option<&Row>) -> (Vec<f32>, f32) {
+    if let Some(row) = row
+        && row.pens.len() == count
+        && let Some(left) = row.pens.first()
+        && row.end > *left
+    {
+        let width = row.end - left;
+        let next = row.pens.iter().skip(1).chain([&row.end]);
+        let marks = row.pens.iter().zip(next);
+        // 藏在省略号里的字，落笔点都一样。
+        return (
+            marks
+                .map(|(pen, next)| {
+                    let middle = (pen + next.min(pen + ROW_SIZE)) / 2.;
+                    ((middle - left) / width).min(1.)
+                })
+                .collect(),
+            width,
+        );
+    }
+    let marks = (0..count).map(|i| (i as f32 + 0.5) / count as f32);
+    (marks.collect(), count as f32 * ROW_SIZE)
 }
 
 /// 标题里会掉进山里的字数：空白和 emoji 不算。
@@ -734,6 +944,7 @@ mod tests {
         HashMap::from([(
             task,
             Row {
+                end: 50. + title.chars().count() as f32 * 15.,
                 pens,
                 baseline: 200.,
             },
@@ -773,23 +984,27 @@ mod tests {
     }
 
     #[test]
-    fn letters_leave_from_last_to_first() {
+    fn strike_knocks_letters_off_from_left_to_right() {
         let title = "写周报，发邮件";
         let rows = rows(1, title);
         let mut scene = scene(Lang::Zh, 0);
-        scene.complete(1, title);
+        scene.complete(1, title, rows.get(&1));
         let mut seen = Vec::new();
         for _ in 0..60 {
             if let Some(visible) = scene.visible_letters(1) {
-                let left = visible.iter().filter(|v| **v).count();
-                assert!(visible[..left].iter().all(|v| *v), "剩下的应是前面的字");
-                seen.push(left);
+                let gone = visible.iter().filter(|v| !**v).count();
+                assert!(visible[..gone].iter().all(|v| !*v), "先掉的应是前面的字");
+                // 线头到了哪，字就掉到哪。
+                let tip = scene.strike(1, true).0 * visible.len() as f32;
+                assert!((tip - gone as f32).abs() < 1.2, "线头 {tip}，掉了 {gone}");
+                seen.push(gone);
             }
             scene.advance(FRAME, &rows);
         }
-        assert!(seen.is_sorted_by(|a, b| a >= b));
+        assert!(seen.is_sorted());
         assert!(seen.len() > 5, "应逐个松手，不是一起掉");
         assert!(scene.visible_letters(1).is_none(), "掉完后不再单独处理");
+        assert_eq!(scene.strike(1, true), (1., 0.));
     }
 
     #[test]
@@ -798,7 +1013,7 @@ mod tests {
         let rows = rows(9, title);
         let mut scene = scene(Lang::Zh, 0);
         let before = scene.letter_count();
-        scene.complete(9, title);
+        scene.complete(9, title, rows.get(&9));
         let fall = play(&mut scene, &rows);
         assert_eq!(scene.letter_count(), before + falling_count(title));
         assert!(fall < 6., "用了 {fall} 秒才静止");
@@ -820,11 +1035,71 @@ mod tests {
         let title = "字".repeat(100);
         let rows = rows(1, &title);
         let mut scene = scene(Lang::Zh, 0);
-        scene.complete(1, &title);
-        for _ in 0..40 {
+        scene.complete(1, &title, rows.get(&1));
+        for _ in 0..55 {
             scene.advance(FRAME, &rows);
         }
-        assert!(scene.visible_letters(1).is_none(), "0.67 秒内应全部松手");
+        assert!(scene.visible_letters(1).is_none(), "0.92 秒内应全部松手");
+    }
+
+    #[test]
+    fn undo_pulls_the_strike_back() {
+        let title = "写周报，发邮件";
+        let rows = rows(1, title);
+        let mut scene = scene(Lang::Zh, 0);
+        scene.complete(1, title, rows.get(&1));
+        for _ in 0..15 {
+            scene.advance(FRAME, &rows);
+        }
+        let halfway = scene.strike(1, true).0;
+        assert!((0.2..0.95).contains(&halfway), "{halfway}");
+        scene.undo(1, title);
+        assert!(
+            (scene.strike(1, false).0 - halfway).abs() < 0.01,
+            "不应跳变"
+        );
+        play(&mut scene, &rows);
+        assert_eq!(scene.strike(1, false), (0., 0.));
+    }
+
+    #[test]
+    fn letters_hidden_by_the_ellipsis_leave_last() {
+        let row = Row {
+            pens: vec![0., 15., 30., 45., 45., 45.],
+            end: 60.,
+            baseline: 0.,
+        };
+        let (marks, width) = marks(6, Some(&row));
+        assert_eq!(width, 60.);
+        assert!(marks.is_sorted() && marks[5] <= 1.);
+        assert_eq!(marks[3], marks[4]);
+    }
+
+    #[test]
+    fn picked_letters_come_back_and_can_still_be_undone() {
+        let title = "捡起来的字";
+        let rows = rows(4, title);
+        for toss in [true, false] {
+            let mut scene = scene(Lang::Zh, 0);
+            let before = scene.letter_count();
+            scene.complete(4, title, rows.get(&4));
+            play(&mut scene, &rows);
+            let (x, up) = scene.peak();
+            while scene.carried_count() < 8 {
+                assert!(scene.pick((x, H - up), 60.));
+            }
+            scene.carry(FRAME, (x, H - up), (x, H - up - 12.), 1);
+            assert_eq!(scene.letter_count(), before + 5 - 8);
+            if toss {
+                scene.toss();
+                play(&mut scene, &rows);
+                assert_eq!(scene.letter_count(), before + 5);
+            }
+            // 没抛就撤销：手里的字也要能找回来。
+            scene.undo(4, title);
+            assert_eq!(scene.carried_count(), 0);
+            assert_eq!(scene.letter_count(), before);
+        }
     }
 
     #[test]
@@ -850,7 +1125,7 @@ mod tests {
         for frames in [3, 9, 20, 5, 40, 55, 2, 70, 12] {
             done = !done;
             if done {
-                scene.complete(3, title);
+                scene.complete(3, title, rows.get(&3));
             } else {
                 scene.undo(3, title);
             }
@@ -873,7 +1148,7 @@ mod tests {
         let mut all = HashMap::new();
         for task in 1..=4 {
             all.extend(rows(task, &title));
-            scene.complete(task, &title);
+            scene.complete(task, &title, all.get(&task));
         }
         let before = scene.letter_count();
         play(&mut scene, &all);
@@ -909,7 +1184,7 @@ mod tests {
         let rows = rows(2, title);
         let mut scene = scene(Lang::Zh, 0);
         let before = scene.letter_count();
-        scene.complete(2, title);
+        scene.complete(2, title, rows.get(&2));
         scene.advance(FRAME, &rows);
         scene.leave_list(&rows);
         play(&mut scene, &HashMap::new());

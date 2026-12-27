@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels,
-    ShapedLine, SharedString, Style, TextRun, Window, point, px, relative,
+    ShapedLine, SharedString, Style, TextRun, Window, fill, point, px, relative, size,
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -16,11 +16,13 @@ const ELLIPSIS: &str = "…";
 
 pub type Rows = Rc<RefCell<HashMap<u64, Row>>>;
 
-/// 单色文字和彩色 emoji 分两层画：emoji 不受文字颜色影响，只能靠整层透明度变淡。
+/// 单色文字、彩色 emoji 和删除线分层画：emoji 不受文字颜色影响，只能靠整层透明度变淡。
 #[derive(Clone, Copy, PartialEq)]
 pub enum Layer {
     Text,
     Emoji,
+    /// 删除线，从左边起画到整行文字的这个比例。
+    Strike(f32),
 }
 
 /// 单行标题，放不下时末尾显示省略号。
@@ -120,6 +122,7 @@ impl Element for Title {
             let baseline = bounds.top() + baseline(&line, bounds.size.height);
             let row = Row {
                 pens,
+                end: f32::from(bounds.left() + line.width),
                 baseline: baseline.into(),
             };
             self.rows.borrow_mut().insert(self.task, row);
@@ -138,6 +141,14 @@ impl Element for Title {
         _: &mut App,
     ) {
         let top = bounds.top() + baseline(line, bounds.size.height);
+        if let Layer::Strike(length) = self.layer {
+            let line = Bounds::new(
+                point(bounds.left(), top - line.font_size * 0.36),
+                size(line.width * length, px(1.5)),
+            );
+            window.paint_quad(fill(line, self.color(0)).corner_radii(px(0.75)));
+            return;
+        }
         // 字形编号按字节，颜色按字，这里换算。
         let mut char_at = vec![0; self.text.len() + 1];
         let mut count = 0;

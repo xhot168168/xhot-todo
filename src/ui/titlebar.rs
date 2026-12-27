@@ -1,10 +1,12 @@
-//! 标题栏：拖动窗口，右侧是置顶和设置。
+//! 标题栏：拖动窗口，右侧是语言、外观、主题色和置顶。
 
-use gpui::{Context, MouseButton, Window, WindowControlArea, div, prelude::*, px};
+use gpui::{Context, FontWeight, MouseButton, Window, WindowControlArea, div, prelude::*, px};
 
-use super::widgets::icon_button;
+use super::widgets::{icon_button, pressable};
 use super::{TodoApp, icons, pin};
+use crate::i18n::Lang;
 use crate::store::Settings;
+use crate::theme::Appearance;
 
 pub const HEIGHT: f32 = 42.;
 
@@ -53,8 +55,12 @@ impl TodoApp {
             .child(
                 div()
                     .flex()
+                    .items_center()
                     .gap(px(2.))
                     .pr(px(10.))
+                    .child(self.render_language(cx))
+                    .child(self.render_appearance(cx))
+                    .child(self.render_palette_button(cx))
                     .child(
                         icon_button(
                             "pin",
@@ -64,23 +70,72 @@ impl TodoApp {
                             theme,
                         )
                         .on_click(cx.listener(|this, _, window, cx| this.toggle_pin(window, cx))),
-                    )
-                    .child(
-                        icon_button(
-                            "settings",
-                            icons::SETTINGS,
-                            texts.settings,
-                            on(self.panel.is_some()),
-                            theme,
-                        )
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.toggle_settings(window, cx)),
-                        ),
                     ),
             );
         #[cfg(not(target_os = "macos"))]
         let bar = bar.children(self.window_controls());
         bar
+    }
+
+    /// 两种语言并排写出，正在用的那个更醒目，点一下换到另一个。
+    fn render_language(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = &self.theme;
+        let name = |lang: Lang| {
+            let (color, weight) = if lang == self.lang {
+                (theme.text, FontWeight::SEMIBOLD)
+            } else {
+                (theme.secondary, FontWeight::NORMAL)
+            };
+            div()
+                .text_color(color)
+                .font_weight(weight)
+                .child(lang.name())
+        };
+        pressable("language", 7., theme)
+            .h(px(28.))
+            .px(px(7.))
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .text_size(px(12.))
+            .line_height(px(16.))
+            .aria_label(self.texts().language)
+            .child(name(Lang::Zh))
+            .child(div().text_color(theme.secondary).child("/"))
+            .child(name(Lang::En))
+            .on_click(cx.listener(|this, _, _, cx| {
+                let lang = match this.lang {
+                    Lang::Zh => Lang::En,
+                    Lang::En => Lang::Zh,
+                };
+                let settings = Settings {
+                    lang: Some(lang),
+                    ..this.settings
+                };
+                this.apply(settings, cx);
+            }))
+    }
+
+    fn render_appearance(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        pressable("appearance", 7., &self.theme)
+            .size(px(28.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .aria_label(self.texts().appearance)
+            .child(self.sun_moon.render(self.theme.secondary))
+            .on_click(cx.listener(|this, _, _, cx| {
+                let appearance = match this.target.appearance {
+                    Appearance::Light => Appearance::Dark,
+                    Appearance::Dark => Appearance::Light,
+                };
+                let settings = Settings {
+                    appearance: Some(appearance),
+                    ..this.settings
+                };
+                this.apply(settings, cx);
+            }))
     }
 
     fn toggle_pin(&mut self, window: &mut Window, cx: &mut Context<Self>) {

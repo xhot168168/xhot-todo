@@ -16,7 +16,7 @@ pub enum Appearance {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "lowercase", from = "SavedAccent")]
 pub enum Accent {
     #[default]
     Ink,
@@ -27,12 +27,31 @@ pub enum Accent {
     Red,
     Pink,
     Purple,
-    /// 调色盘选出的原始颜色 `0xRRGGBB`，显示前会按对比度调整。
-    Custom(u32),
+}
+
+/// 磁盘上的主题色。旧版调色盘存过自选颜色，现在认不出的一律换成默认色，
+/// 不能让整个数据文件因此读不出来。
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SavedAccent {
+    Name(String),
+    Other(serde::de::IgnoredAny),
+}
+
+impl From<SavedAccent> for Accent {
+    fn from(saved: SavedAccent) -> Self {
+        let SavedAccent::Name(name) = saved else {
+            return Self::default();
+        };
+        Self::ALL
+            .into_iter()
+            .find(|accent| format!("{accent:?}").eq_ignore_ascii_case(&name))
+            .unwrap_or_default()
+    }
 }
 
 impl Accent {
-    pub const PRESETS: [Self; 8] = [
+    pub const ALL: [Self; 8] = [
         Self::Ink,
         Self::Blue,
         Self::Teal,
@@ -53,7 +72,6 @@ impl Accent {
             Self::Red => (0xCF3F4A, 0xF0757D),
             Self::Pink => (0xC2478A, 0xE880B5),
             Self::Purple => (0x7A53D6, 0xA68BF2),
-            Self::Custom(color) => (color, color),
         };
         rgb(match appearance {
             Appearance::Light => light,
@@ -61,9 +79,26 @@ impl Accent {
         })
     }
 
+    /// 把这个主题色按 `share` 混进中性的底色。墨色本身没有色相，混进去只会变脏，所以不染。
+    fn stain(self, neutral: u32, share: f32, appearance: Appearance) -> Rgba {
+        if self == Self::Ink {
+            return rgb(neutral);
+        }
+        let color = self.raw(appearance).into();
+        Rgba::from(blend(rgb(neutral).into(), color, share))
+    }
+
+    /// 窗口底色：跟着主题色染上淡淡一层。
+    fn background(self, appearance: Appearance) -> Rgba {
+        match appearance {
+            Appearance::Light => self.stain(0xF6F6F4, 0.09, appearance),
+            Appearance::Dark => self.stain(0x161618, 0.10, appearance),
+        }
+    }
+
     /// 在这套外观下实际显示的颜色。
     pub fn color(self, appearance: Appearance) -> Hsla {
-        readable(self.raw(appearance), background(appearance))
+        readable(self.raw(appearance), self.background(appearance))
     }
 }
 
@@ -96,13 +131,17 @@ pub struct Theme {
 impl Theme {
     pub fn new(appearance: Appearance, accent: Accent) -> Self {
         let color = |hex| Hsla::from(rgb(hex));
-        let accent = accent.color(appearance);
-        let background = background(appearance).into();
+        let stain = |hex, share| Hsla::from(accent.stain(hex, share, appearance));
+        let base = accent.background(appearance);
+        let background = Hsla::from(base);
+        // 底色染过以后，灰字和红黄绿的对比度会变，不够时微调明度。
+        let clear = |hex| readable(rgb(hex), base);
         let text = color(match appearance {
             Appearance::Light => 0x1B1B1A,
             Appearance::Dark => 0xEDEDEB,
         });
-        let on_accent = if contrast(accent.into(), Rgba::from(background)) >= COMFORTABLE {
+        let tone = accent.color(appearance);
+        let on_accent = if contrast(tone.into(), base) >= COMFORTABLE {
             background
         } else {
             text
@@ -111,36 +150,58 @@ impl Theme {
             Appearance::Light => Self {
                 appearance,
                 background,
-                surface: color(0xFFFFFF),
+                surface: stain(0xFFFFFF, 0.025),
                 text,
-                secondary: color(0x6A6A66),
-                done: color(0x8C8C87),
-                border: color(0xE6E6E2),
-                accent,
+                secondary: clear(0x6A6A66),
+                done: clear(0x8C8C87),
+                border: stain(0xE6E6E2, 0.14),
+                accent: tone,
                 on_accent,
-                danger: color(0xCF3F4A),
+                danger: clear(0xCF3F4A),
                 ring: Ring {
-                    low: color(0xD64550),
-                    middle: color(0xB88200),
-                    high: color(0x2E8B4F),
+                    low: clear(0xD64550),
+                    middle: clear(0xB88200),
+                    high: clear(0x2E8B4F),
                 },
             },
             Appearance::Dark => Self {
                 appearance,
                 background,
-                surface: color(0x202023),
+                surface: stain(0x202023, 0.10),
                 text,
-                secondary: color(0x9A9A96),
-                done: color(0x75757A),
-                border: color(0x2E2E32),
-                accent,
+                secondary: clear(0x9A9A96),
+                done: clear(0x75757A),
+                border: stain(0x2E2E32, 0.16),
+                accent: tone,
                 on_accent,
-                danger: color(0xF0757D),
+                danger: clear(0xF0757D),
                 ring: Ring {
-                    low: color(0xF0757D),
-                    middle: color(0xE3B341),
-                    high: color(0x5CBF7E),
+                    low: clear(0xF0757D),
+                    middle: clear(0xE3B341),
+                    high: clear(0x5CBF7E),
                 },
+            },
+        }
+    }
+
+    /// 从 `self` 过渡到 `to`。`appearance` 直接取目标的。
+    pub fn blend(&self, to: &Self, t: f32) -> Self {
+        let mix = |a: Hsla, b: Hsla| blend(a, b, t);
+        Self {
+            appearance: to.appearance,
+            background: mix(self.background, to.background),
+            surface: mix(self.surface, to.surface),
+            text: mix(self.text, to.text),
+            secondary: mix(self.secondary, to.secondary),
+            done: mix(self.done, to.done),
+            border: mix(self.border, to.border),
+            accent: mix(self.accent, to.accent),
+            on_accent: mix(self.on_accent, to.on_accent),
+            danger: mix(self.danger, to.danger),
+            ring: Ring {
+                low: mix(self.ring.low, to.ring.low),
+                middle: mix(self.ring.middle, to.ring.middle),
+                high: mix(self.ring.high, to.ring.high),
             },
         }
     }
@@ -157,11 +218,17 @@ impl Theme {
     }
 }
 
-fn background(appearance: Appearance) -> Rgba {
-    rgb(match appearance {
-        Appearance::Light => 0xF6F6F4,
-        Appearance::Dark => 0x161618,
-    })
+/// 在 RGB 里混合：从红到绿会经过黄，不会绕色相环。
+pub fn blend(from: Hsla, to: Hsla, t: f32) -> Hsla {
+    let (a, b) = (Rgba::from(from), Rgba::from(to));
+    let mix = |a: f32, b: f32| a + (b - a) * t;
+    Rgba {
+        r: mix(a.r, b.r),
+        g: mix(a.g, b.g),
+        b: mix(a.b, b.b),
+        a: mix(a.a, b.a),
+    }
+    .into()
 }
 
 fn luminance(color: Rgba) -> f32 {
@@ -201,20 +268,6 @@ fn readable(color: Rgba, background: Rgba) -> Hsla {
     at(far)
 }
 
-/// 解析 `#RRGGBB`，井号可省略。
-pub fn parse_hex(text: &str) -> Option<u32> {
-    let digits = text.trim();
-    let digits = digits.strip_prefix('#').unwrap_or(digits);
-    let valid = digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit());
-    valid.then(|| u32::from_str_radix(digits, 16).ok())?
-}
-
-pub fn to_hex(color: impl Into<Rgba>) -> u32 {
-    let color = color.into();
-    let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u32;
-    byte(color.r) << 16 | byte(color.g) << 8 | byte(color.b)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,56 +275,75 @@ mod tests {
     const BOTH: [Appearance; 2] = [Appearance::Light, Appearance::Dark];
 
     #[test]
-    fn presets_are_readable_as_designed() {
+    fn everything_is_readable_on_every_tinted_background() {
         for appearance in BOTH {
-            for accent in Accent::PRESETS {
-                let ratio = contrast(accent.raw(appearance), background(appearance));
+            for accent in Accent::ALL {
+                let theme = Theme::new(appearance, accent);
+                let on = |color: Hsla| contrast(color.into(), theme.background.into());
+                assert!(on(theme.text) >= 10., "{accent:?} {appearance:?}");
+                assert!(on(theme.secondary) >= 4., "{accent:?} {appearance:?}");
+                let Ring { low, middle, high } = theme.ring;
+                for color in [low, middle, high, theme.accent, theme.done, theme.danger] {
+                    let ratio = on(color);
+                    assert!(
+                        ratio >= MIN_CONTRAST,
+                        "{accent:?} {appearance:?} {color:?} {ratio}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn background_takes_the_hue_of_the_accent() {
+        for appearance in BOTH {
+            let plain = Theme::new(appearance, Accent::Ink).background;
+            for accent in Accent::ALL.into_iter().filter(|a| *a != Accent::Ink) {
+                let Hsla { h, s, l, .. } = Theme::new(appearance, accent).background;
+                let apart = (h - Hsla::from(accent.raw(appearance)).h).abs();
+                assert!(
+                    apart.min(1. - apart) < 0.09,
+                    "{accent:?} {appearance:?} 色相差 {apart}"
+                );
+                assert!(s > plain.s, "{accent:?} {appearance:?}");
+                assert!(
+                    (l - plain.l).abs() < 0.08,
+                    "{accent:?} {appearance:?} 太深或太浅"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn labels_on_accents_are_readable() {
+        for appearance in BOTH {
+            for accent in Accent::ALL {
+                let theme = Theme::new(appearance, accent);
+                let ratio = contrast(theme.on_accent.into(), theme.accent.into());
                 assert!(ratio >= COMFORTABLE, "{accent:?} {appearance:?} {ratio}");
             }
         }
     }
 
     #[test]
-    fn rings_and_done_text_are_readable() {
-        for appearance in BOTH {
-            let theme = Theme::new(appearance, Accent::Ink);
-            let Ring { low, middle, high } = theme.ring;
-            for color in [low, middle, high, theme.done, theme.danger] {
-                let ratio = contrast(color.into(), background(appearance));
-                assert!(ratio >= MIN_CONTRAST, "{color:?} {appearance:?} {ratio}");
-            }
+    fn accents_saved_by_the_old_color_picker_still_load() {
+        let load = |text: &str| serde_json::from_str::<Accent>(text).unwrap();
+        for accent in Accent::ALL {
+            let saved = serde_json::to_string(&accent).unwrap();
+            assert_eq!(load(&saved), accent);
+        }
+        for old in [r#"{"custom":3108845}"#, r#""lime""#, "7"] {
+            assert_eq!(load(old), Accent::Ink, "{old}");
         }
     }
 
     #[test]
-    fn faint_custom_colors_are_adjusted_just_enough() {
-        for appearance in BOTH {
-            for custom in [0xFFFF00, 0xF6F6F4, 0xFFFFFF, 0x000000, 0x161618, 0x0000FF] {
-                let raw = Accent::Custom(custom).raw(appearance);
-                let shown = Accent::Custom(custom).color(appearance);
-                let ratio = contrast(shown.into(), background(appearance));
-                assert!(ratio >= MIN_CONTRAST, "{custom:06X} {ratio}");
-                if contrast(raw, background(appearance)) < MIN_CONTRAST {
-                    assert!(ratio < MIN_CONTRAST + 0.05, "{custom:06X} 调过头了 {ratio}");
-                } else {
-                    assert_eq!(to_hex(shown), custom, "够清楚的颜色不应改动");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn labels_on_custom_accents_are_readable() {
-        for appearance in BOTH {
-            for hue in 0..36 {
-                for lightness in [0., 0.2, 0.4, 0.5, 0.6, 0.8, 1.] {
-                    let custom = gpui::hsla(hue as f32 / 36., 1., lightness, 1.);
-                    let theme = Theme::new(appearance, Accent::Custom(to_hex(custom)));
-                    let ratio = contrast(theme.on_accent.into(), theme.accent.into());
-                    assert!(ratio >= COMFORTABLE, "{custom:?} {appearance:?} {ratio}");
-                }
-            }
-        }
+    fn theme_shift_starts_and_ends_exactly() {
+        let from = Theme::new(Appearance::Light, Accent::Red);
+        let to = Theme::new(Appearance::Dark, Accent::Blue);
+        let near = |a: Hsla, b: Hsla| contrast(a.into(), b.into()) < 1.01;
+        assert!(near(from.blend(&to, 0.).background, from.background));
+        assert!(near(from.blend(&to, 1.).accent, to.accent));
     }
 
     #[test]
@@ -291,18 +363,6 @@ mod tests {
                 color,
                 "{done}/{total}"
             );
-        }
-    }
-
-    #[test]
-    fn hex_round_trip() {
-        assert_eq!(parse_hex(" #2F6fed "), Some(0x2F6FED));
-        assert_eq!(parse_hex("2F6FED"), Some(0x2F6FED));
-        for bad in ["", "#", "#FFF", "#GGGGGG", "+12345", "#2F6FED0", "中文"] {
-            assert_eq!(parse_hex(bad), None, "{bad}");
-        }
-        for color in [0x000000, 0xFFFFFF, 0x2F6FED, 0xC9620E] {
-            assert_eq!(to_hex(Hsla::from(rgb(color))), color);
         }
     }
 }
