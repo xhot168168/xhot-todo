@@ -1,0 +1,28 @@
+// The window and taskbar icon is loaded by GPUI as resource 1.
+1 ICON "../../assets/brand/xhot-todo.ico"
+
+1 VERSIONINFO
+FILEVERSION VERSION_NUMBERS
+PRODUCTVERSION VERSION_NUMBERS
+FILEOS 0x40004L
+FILETYPE 0x1L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "xhot168168"
+            VALUE "FileDescription", "xhot-todo"
+            VALUE "FileVersion", VERSION_TEXT
+            VALUE "InternalName", "xhot-todo"
+            VALUE "LegalCopyright", "Copyright (c) 2026 xhot168168"
+            VALUE "OriginalFilename", "xhot-todo.exe"
+            VALUE "ProductName", "xhot-todo"
+            VALUE "ProductVersion", VERSION_TEXT
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

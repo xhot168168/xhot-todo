@@ -1,0 +1,56 @@
+# 在 Windows 上跑测试、打安装包，再装一遍试用；安装包和截图在运行页面下载。
+# 只在手动运行或推送版本标签时执行；不会自动发布。
+name: Windows 安装包
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked -- --show-output
+
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: 准备 NSIS
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis --yes --no-progress
+          }
+      - run: ./tools/package_windows.ps1
+        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xhot-todo-windows-x64
+          path: target/dist/*-setup.exe
+          if-no-files-found: error
+
+  smoke:
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: xhot-todo-windows-x64
+          path: setup
+      - run: ./tools/smoke_windows.ps1 (Get-ChildItem setup/*-setup.exe).FullName shots
+        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: shots
