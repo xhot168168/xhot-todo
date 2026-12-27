@@ -29,6 +29,8 @@ const UNDO_FADE: f32 = 0.18;
 const APPEAR: f32 = 0.3;
 /// 多久没有操作，XHot 开始闲时动作。
 const IDLE: Duration = Duration::from_millis(2500);
+/// 演完一轮后静止多久再演下一轮。这段时间完全不重绘，省电。
+const REST: Duration = Duration::from_secs(20);
 /// 静止时多久看一次是否该开始。
 const IDLE_CHECK: Duration = Duration::from_millis(500);
 /// 闲时动作两次重绘至少隔多久：约 60 帧，留一点余量给刷新的抖动。
@@ -74,6 +76,8 @@ pub struct Stage {
     mouse: (f32, f32),
     /// 用户最近一次操作。
     touched: Instant,
+    /// 上一轮闲时动作演完的时刻；用户操作后清空。
+    performed: Option<Instant>,
     /// 第几次推进，用来认出过期的重绘约定。
     turn: Rc<Cell<u64>>,
 }
@@ -97,6 +101,7 @@ impl Stage {
             hovering: false,
             mouse: (0., 0.),
             touched: Instant::now(),
+            performed: None,
             turn: Rc::default(),
         }
     }
@@ -129,7 +134,11 @@ impl Stage {
         if let Some(appeared) = &mut self.appeared {
             *appeared = (*appeared + dt / APPEAR).min(1.);
             active |= *appeared < 1.;
+            let performing = self.xhot.is_performing();
             self.xhot.update(dt, width, &mut self.scene);
+            if performing && !self.xhot.is_performing() {
+                self.performed = Some(now);
+            }
             active |= self.xhot.is_active();
             if self.may_perform() {
                 self.xhot.perform();
@@ -160,6 +169,7 @@ impl Stage {
     fn may_perform(&self) -> bool {
         self.appeared == Some(1.)
             && self.touched.elapsed() > IDLE
+            && self.performed.is_none_or(|at| at.elapsed() > REST)
             && self.undo_opacity == 0.
             && !self.scene.is_active()
             && !self.xhot.is_active()
@@ -168,6 +178,7 @@ impl Stage {
     /// 用户有操作：打断闲时动作，重新计时。
     fn touch(&mut self) {
         self.touched = Instant::now();
+        self.performed = None;
         self.xhot.interrupt(&mut self.scene);
     }
 
