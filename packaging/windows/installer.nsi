@@ -7,7 +7,7 @@ Unicode true
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\xhot-todo"
 !define ROOT "..\.."
 
-Name "xhot-todo"
+Name "XHot Todo"
 OutFile "${OUTPUT}"
 InstallDir "$LOCALAPPDATA\Programs\xhot-todo"
 InstallDirRegKey HKCU "${KEY}" "InstallLocation"
@@ -16,10 +16,10 @@ ManifestDPIAware true
 SetCompressor /SOLID lzma
 BrandingText " "
 VIProductVersion "${VERSION}.0"
-VIAddVersionKey "ProductName" "xhot-todo"
+VIAddVersionKey "ProductName" "XHot Todo"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileVersion" "${VERSION}"
-VIAddVersionKey "FileDescription" "xhot-todo Setup"
+VIAddVersionKey "FileDescription" "XHot Todo Setup"
 VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 xhot168168"
 
 !define MUI_ICON "${ROOT}\assets\brand\xhot-todo.ico"
@@ -33,8 +33,8 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 xhot168168"
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
-LangString RUNNING ${LANG_ENGLISH} "xhot-todo is running. Close it, then click Retry."
-LangString RUNNING ${LANG_SIMPCHINESE} "xhot-todo 正在运行，请先关闭它，再点“重试”。"
+LangString RUNNING ${LANG_ENGLISH} "XHot Todo is running. Close it, then click Retry."
+LangString RUNNING ${LANG_SIMPCHINESE} "XHot Todo 正在运行，请先关闭它，再点“重试”。"
 
 ; 程序运行时文件删不掉，借此判断，免得只装了一半。
 !macro REMOVE_EXE
@@ -56,9 +56,11 @@ Section
     File "/oname=LICENSE.txt" "${ROOT}\LICENSE"
     File "/oname=THIRD-PARTY-LICENSES.txt" "${LICENSES}"
     WriteUninstaller "$INSTDIR\uninstall.exe"
-    CreateShortcut "$SMPROGRAMS\xhot-todo.lnk" "$INSTDIR\xhot-todo.exe"
+    ; 最早的 0.1.0 安装包用的是这个名字。
+    Delete "$SMPROGRAMS\xhot-todo.lnk"
+    CreateShortcut "$SMPROGRAMS\XHot Todo.lnk" "$INSTDIR\xhot-todo.exe"
 
-    WriteRegStr HKCU "${KEY}" "DisplayName" "xhot-todo"
+    WriteRegStr HKCU "${KEY}" "DisplayName" "XHot Todo"
     WriteRegStr HKCU "${KEY}" "DisplayVersion" "${VERSION}"
     WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\xhot-todo.exe"
     WriteRegStr HKCU "${KEY}" "Publisher" "xhot168168"
@@ -78,6 +80,6 @@ Section "Uninstall"
     Delete "$INSTDIR\THIRD-PARTY-LICENSES.txt"
     Delete "$INSTDIR\uninstall.exe"
     RMDir "$INSTDIR"
-    Delete "$SMPROGRAMS\xhot-todo.lnk"
+    Delete "$SMPROGRAMS\XHot Todo.lnk"
     DeleteRegKey HKCU "${KEY}"
 SectionEnd

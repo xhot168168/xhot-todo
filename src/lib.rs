@@ -1,4 +1,4 @@
-//! xhot-todo：完成一件事，它的字就掉下来堆成山。
+//! XHot Todo：完成一件事，它的字就掉下来堆成山。
 
 pub mod glyph;
 pub mod heap;

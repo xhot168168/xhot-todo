@@ -1,4 +1,4 @@
-# xhot-todo PRD（v1 最小版）
+# XHot Todo PRD（v1 最小版）
 
 状态：里程碑 4 的三个安装包已打好，Windows 待在普通电脑上验证 · 2026-12-27
 

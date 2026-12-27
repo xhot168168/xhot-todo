@@ -5,9 +5,9 @@
     <key>CFBundleIdentifier</key>
     <string>io.github.xhot168168.xhot-todo</string>
     <key>CFBundleName</key>
-    <string>xhot-todo</string>
+    <string>XHot Todo</string>
     <key>CFBundleDisplayName</key>
-    <string>xhot-todo</string>
+    <string>XHot Todo</string>
     <key>CFBundleExecutable</key>
     <string>xhot-todo</string>
     <key>CFBundleIconFile</key>

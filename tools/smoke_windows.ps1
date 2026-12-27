@@ -20,7 +20,7 @@ $Setup = (Resolve-Path $Setup).Path
 $Shots = (New-Item -ItemType Directory -Force $Shots).FullName
 $dir = "$env:LOCALAPPDATA\Programs\xhot-todo"
 $exe = "$dir\xhot-todo.exe"
-$link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\xhot-todo.lnk"
+$link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\XHot Todo.lnk"
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\xhot-todo'
 $data = "$env:APPDATA\xhot-todo\data.json"
 if (Test-Path $data) { throw "已经有任务数据，不覆盖：$data" }
@@ -28,8 +28,9 @@ if (Test-Path $data) { throw "已经有任务数据，不覆盖：$data" }
 $install = Start-Process $Setup '/S' -Wait -PassThru
 Assert ($install.ExitCode -eq 0) '静默安装'
 Assert ((Test-Path $exe) -and (Test-Path $link) -and (Test-Path $key)) '程序、开始菜单、卸载信息都在'
+Assert ((Get-ItemProperty $key).DisplayName -eq 'XHot Todo') '卸载列表里的名字'
 $info = (Get-Item $exe).VersionInfo
-Assert ($info.ProductName -eq 'xhot-todo' -and $info.ProductVersion) "版本信息 $($info.ProductVersion)"
+Assert ($info.ProductName -eq 'XHot Todo' -and $info.ProductVersion) "版本信息 $($info.ProductVersion)"
 
 # 先放几条任务，截图里能看到字形和排版
 $today = Get-Date -Format 'yyyy-MM-dd'
@@ -48,7 +49,7 @@ Start-Sleep 15
 Save-Screen 'running.png'
 $app.Refresh()
 Assert (-not $app.HasExited) '启动 15 秒后仍在运行'
-Assert ($app.MainWindowHandle -ne 0) "有窗口，标题「$($app.MainWindowTitle)」"
+Assert ($app.MainWindowHandle -ne 0 -and $app.MainWindowTitle -eq 'XHot Todo') "有窗口，标题「$($app.MainWindowTitle)」"
 $linked = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($exe)) -match '(?i)vcruntime140\.dll'
 Assert (-not $linked) '不依赖 VC++ 运行库'
 

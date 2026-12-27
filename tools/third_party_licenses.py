@@ -58,7 +58,7 @@ def main():
     if refused:
         sys.exit("许可证未确认：" + "、".join(f"{p['name']} ({p['license']})" for p in refused))
 
-    print("xhot-todo includes the following third-party software.\n")
+    print("XHot Todo includes the following third-party software.\n")
     print(ADAPTED)
     texts = defaultdict(list)
     for package in packages:

@@ -34,7 +34,7 @@ for arch in "$@"; do
     fi
 
     stage=$(mktemp -d)
-    app=$stage/xhot-todo.app
+    app="$stage/XHot Todo.app"
     mkdir -p $app/Contents/{MacOS,Resources}
     cp $CARGO_TARGET_DIR/$triple/release/xhot-todo $app/Contents/MacOS/
     cp assets/brand/xhot-todo.icns LICENSE $app/Contents/Resources/
@@ -48,7 +48,7 @@ for arch in "$@"; do
 
     ln -s /Applications $stage/Applications
     dmg=$dist/xhot-todo-$version-macos-$label.dmg
-    hdiutil create -quiet -ov -fs HFS+ -format ULMO -volname xhot-todo -srcfolder $stage $dmg
+    hdiutil create -quiet -ov -fs HFS+ -format ULMO -volname 'XHot Todo' -srcfolder $stage $dmg
     rm -rf $stage
 
     bytes=$(stat -f %z $dmg)

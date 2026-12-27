@@ -12,12 +12,12 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "CompanyName", "xhot168168"
-            VALUE "FileDescription", "xhot-todo"
+            VALUE "FileDescription", "XHot Todo"
             VALUE "FileVersion", VERSION_TEXT
             VALUE "InternalName", "xhot-todo"
             VALUE "LegalCopyright", "Copyright (c) 2026 xhot168168"
             VALUE "OriginalFilename", "xhot-todo.exe"
-            VALUE "ProductName", "xhot-todo"
+            VALUE "ProductName", "XHot Todo"
             VALUE "ProductVersion", VERSION_TEXT
         END
     END

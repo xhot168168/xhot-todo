@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="62 60 900 900" role="img" aria-label="xhot-todo">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="62 60 900 900" role="img" aria-label="XHot Todo">
   <!-- 32 px 及以下使用：眼睛笔画更粗 -->
   <defs>
     <path id="body" d="M512 940C322 940 180 812 180 636 180 500 268 440 262 306 260 272 290 260 314 284 346 318 380 350 410 372 462 322 494 240 480 138 476 98 508 78 538 104 640 200 668 298 732 378 792 452 844 522 844 636 844 812 702 940 512 940Z"/>

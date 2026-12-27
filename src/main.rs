@@ -23,7 +23,7 @@ fn main() {
     if let Ok(lock) = &lock
         && let Err(TryLockError::WouldBlock) = lock.try_lock()
     {
-        eprintln!("xhot-todo 已经在运行");
+        eprintln!("XHot Todo 已经在运行");
         return;
     }
     let (store, backup) = Store::open(&dir);

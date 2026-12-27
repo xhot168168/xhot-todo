@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./assets/readme/hero.png" width="100%" alt="xhot-todo：只管今天要做的几件事的桌面待办。做完一件事，文字会掉下来，堆成山。">
+  <img src="./assets/readme/hero.png" width="100%" alt="XHot Todo：只管今天要做的几件事的桌面待办。做完一件事，文字会掉下来，堆成山。">
 </p>
 
 <p align="center">
@@ -8,7 +8,7 @@
   <a href="#赞助">赞助</a>
 </p>
 
-xhot-todo 是一个单窗口的桌面待办，支持 macOS 和 Windows，只记某一天要做的几件事。
+XHot Todo 是一个单窗口的桌面待办，支持 macOS 和 Windows，只记某一天要做的几件事。
 
 勾掉一件事，删除线从左往右划过，文字一个个掉下来，堆进窗口底部的文字山，列表里留下灰色的字。山顶站着 XHot，一个眼睛是「OK」的小火苗。
 
@@ -45,7 +45,7 @@ xhot-todo 是一个单窗口的桌面待办，支持 macOS 和 Windows，只记�
 
 ## 赞助
 
-xhot-todo 免费、开源，没有广告。
+XHot Todo 免费、开源，没有广告。
 
 如果它让你划掉待办的那一下多了点开心，欢迎给 XHot 添把柴。金额随意，每一份都会变成继续打磨它的动力。手头不方便也没关系，点个 Star，或者把它推荐给朋友，同样是在帮忙。
 

@@ -45,6 +45,8 @@ use crate::store::{Frame, Settings, Store, Task};
 use crate::theme::{Appearance, Theme};
 use crate::week;
 
+/// 给人看的名字。程序文件、数据目录和安装包文件名仍是 xhot-todo。
+const APP_NAME: &str = "XHot Todo";
 const DEFAULT_SIZE: (f32, f32) = (380., 720.);
 const MIN_SIZE: (f32, f32) = (340., 560.);
 const FONT: &str = if cfg!(target_os = "macos") {
@@ -79,7 +81,7 @@ pub fn open(store: Store, backup: Option<PathBuf>, cx: &mut App) {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
         titlebar: Some(TitlebarOptions {
-            title: Some("xhot-todo".into()),
+            title: Some(APP_NAME.into()),
             appears_transparent: true,
             traffic_light_position: Some(point(px(14.), px(14.))),
         }),
@@ -393,7 +395,7 @@ fn system_appearance(window: &Window) -> Appearance {
 fn set_menus(lang: Lang, cx: &App) {
     let texts = lang.texts();
     cx.set_menus([
-        Menu::new("xhot-todo").items([
+        Menu::new(APP_NAME).items([
             MenuItem::action(texts.hide, Hide),
             MenuItem::action(texts.quit, Quit),
         ]),
