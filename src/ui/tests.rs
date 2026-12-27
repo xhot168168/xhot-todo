@@ -437,3 +437,48 @@ fn long_titles_take_two_lines_then_get_cut(cx: &mut TestAppContext) {
         assert_eq!(rows[&2].lines.len(), 2);
     });
 }
+
+#[gpui::test]
+fn the_last_task_clears_the_fade_when_scrolled_to_the_end(cx: &mut TestAppContext) {
+    let mut it = Fixture::new("fade", Settings::default(), cx);
+    it.update(|app, _, cx| {
+        for i in 0..40 {
+            app.store.add(app.today, &format!("任务{i}"));
+        }
+        cx.notify();
+    });
+    // 一种是直接滚到底，一种是拖着一行靠在底边等它滚到底。
+    it.update(|app, _, cx| {
+        app.list.scroll_to_bottom();
+        cx.notify();
+    });
+    let gap = |it: &Fixture| -> f32 {
+        it.app.read_with(it.cx, |app, _| {
+            let row = app.list.bounds_for_item(39).unwrap();
+            (app.list.bounds().bottom() - row.bottom() - app.list.offset().y).into()
+        })
+    };
+    assert_eq!(gap(&it), task_list::SPARE);
+    it.update(|app, _, cx| {
+        app.list.set_offset(point(px(0.), px(0.)));
+        cx.notify();
+    });
+    let none = Modifiers::default();
+    let from = spot(&it, 0, 120., 20.);
+    it.cx.simulate_mouse_down(from, MouseButton::Left, none);
+    let to = point(px(120.), px(2000.));
+    it.cx.simulate_mouse_move(to, MouseButton::Left, none);
+    // 每次重绘最多按三十分之一秒滚动，80 次足够滚完。
+    for _ in 0..80 {
+        std::thread::sleep(Duration::from_millis(34));
+        it.update(|_, _, cx| cx.notify());
+    }
+    assert_eq!(gap(&it), task_list::SPARE);
+    // 放弃后其他行滑回去，滑的时候列表总长不变，仍停在底部。
+    it.cx.dispatch_action(Dismiss);
+    for _ in 0..5 {
+        std::thread::sleep(Duration::from_millis(100));
+        it.update(|_, _, cx| cx.notify());
+    }
+    assert_eq!(gap(&it), task_list::SPARE);
+}

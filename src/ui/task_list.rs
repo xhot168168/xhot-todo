@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use gpui::{
     Animation, AnimationExt as _, AnyElement, AnyView, App, ClickEvent, Context, Div, Entity,
     Focusable as _, MouseButton, MouseDownEvent, SharedString, Stateful, Subscription, Window, div,
-    prelude::*, px, svg,
+    linear_color_stop, linear_gradient, prelude::*, px, svg,
 };
 use jiff::civil::Date;
 
@@ -20,8 +20,9 @@ use crate::theme::{Theme, blend};
 
 /// 标题只有一行时的行高。
 const ROW: f32 = 40.;
-/// 滚到底时，最后一行下面留出的空，不让它被 XHot 头顶的撤销按钮挡住。
-pub const SPARE: f32 = 38.;
+/// 列表底边往上这么高的一段逐渐淡出。滚到底时最后一行下面也留出这么多空，
+/// 不让它淡掉，也不被 XHot 头顶的撤销按钮挡住。
+pub const SPARE: f32 = 52.;
 const FADE: Duration = Duration::from_millis(180);
 /// 一行滑到新位置用多久。
 pub const SLIDE: f32 = 0.38;
@@ -448,7 +449,8 @@ impl TodoApp {
                     }
                     Listed::Task(_) | Listed::New => self.render_editor(cx),
                 };
-                div().relative().top(px(offset)).child(row)
+                // 外层不动，滑动的位移才不会算进列表总长，改变滚动位置。
+                div().child(div().relative().top(px(offset)).child(row))
             })
             .collect();
         let empty = rows.is_empty();
@@ -463,6 +465,22 @@ impl TodoApp {
             .mb(px(self.stage.reserve()))
             .children(rows)
             .when(empty, |list| list.child(self.render_empty()))
+    }
+
+    /// 列表底边的渐变：没显示完的任务淡进底色里，不被切成一条线。不接鼠标。
+    pub(super) fn render_fade(&self) -> impl IntoElement + use<> {
+        let background = self.theme.background;
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(px(self.stage.reserve()))
+            .h(px(SPARE))
+            .bg(linear_gradient(
+                0.,
+                linear_color_stop(background, 0.),
+                linear_color_stop(background.opacity(0.), 1.),
+            ))
     }
 
     /// 一条任务也没有时的插图和说明。

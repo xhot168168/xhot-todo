@@ -373,6 +373,7 @@ impl Render for TodoApp {
                     .child(notice)
             }))
             .child(self.render_tasks(cx))
+            .child(self.render_fade())
             .child(self.render_stage())
             .children(self.render_undo(window, cx))
             .children(self.render_palette(cx))
