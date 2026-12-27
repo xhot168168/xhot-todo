@@ -16,6 +16,7 @@ mod icons;
 mod palette;
 mod pin;
 mod ripple;
+mod sprite;
 mod stage;
 mod sun_moon;
 mod task_list;

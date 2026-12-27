@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, BoxShadow, Context, Hsla, MouseButton, Svg,
-    Transformation, div, ease_out_quint, hsla, point, prelude::*, px, radians, svg,
+    Animation, AnimationExt as _, AnyElement, BoxShadow, Context, Hsla, MouseButton, Svg, div,
+    ease_out_quint, hsla, point, prelude::*, px, svg,
 };
 
 use super::widgets::{hover_fill, pressable_on, tool};
@@ -15,16 +15,20 @@ use crate::theme::Accent;
 const OPEN: Duration = Duration::from_millis(160);
 const CELL: f32 = 28.;
 
-const DROP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M11.6 2.2C16.2 1.6 20.6 4.3 21.5 8.8 22.4 13.3 21 18 17.2 20.4 13.6 22.6 8.4 22.3 5.2 19.4 2.2 16.7 1.4 12 3 8.2 4.6 4.6 7.8 2.7 11.6 2.2Z"/></svg>"##;
+const DROP: &str = "M11.6 2.2C16.2 1.6 20.6 4.3 21.5 8.8 22.4 13.3 21 18 17.2 20.4 13.6 22.6 8.4 22.3 5.2 19.4 2.2 16.7 1.4 12 3 8.2 4.6 4.6 7.8 2.7 11.6 2.2Z";
 
 /// 不太圆的墨滴；`index` 让每一滴的朝向不同。
 fn drop(side: f32, color: Hsla, index: usize) -> Svg {
+    // 朝向直接画进图里。画完再转的话，图块边缘会混进隔壁的图案，见 `sprite`。
+    let angle = index * 52;
+    let art = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path transform="rotate({angle} 12 12)" d="{DROP}"/></svg>"#
+    );
     svg()
-        .data(DROP.as_bytes())
+        .data(art.as_bytes())
         .size(px(side))
         .flex_none()
         .text_color(color)
-        .with_transformation(Transformation::rotate(radians(index as f32 * 0.9)))
 }
 
 impl TodoApp {
