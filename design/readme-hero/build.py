@@ -3,7 +3,7 @@
 
     python3 design/readme-hero/build.py
 
-pile.tsv 是应用里真实的一座文字山：字、中心、角度、字号、图块边长、轮廓。
+pile.tsv 和 pile-en.tsv 是应用里真实的中文、英文文字山：字、中心、角度、字号、图块边长、轮廓。
 没有动画时（不支持，或系统开了「减少动态效果」）显示的是掉完字的那一刻。
 """
 import math
@@ -21,6 +21,7 @@ SIZE = 60
 WORDS = {
     "zh": {
         "file": "hero.svg",
+        "pile": "pile.tsv",
         "task": "回复客户邮件",
         "lines": ("做完一件事，", "让它", "掉下来，堆成山"),
         "about": "只管「今天要做的几件事」的桌面待办",
@@ -30,12 +31,13 @@ WORDS = {
     },
     "en": {
         "file": "hero-en.svg",
+        "pile": "pile-en.tsv",
         "task": "Buy tea",
         "lines": ("Finish a task,", "watch it ", "fall and pile up"),
         "about": "A desktop to-do list for the few things that matter today",
         "meta": "macOS · Windows  |  Rust + GPUI",
         "title": "XHot Todo: finish a task, watch it fall and pile up",
-        "desc": "Animation: “Buy tea” is checked off, a line strikes through it, and its six letters drop one by one onto a hill of characters. XHot, the little flame on top, smiles.",
+        "desc": "Animation: “Buy tea” is checked off, a line strikes through it, and its six letters drop one by one onto a hill of letters. XHot, the little flame on top, smiles.",
     },
 }
 ROW_X, ROW_Y = 694, 132  # 任务文字的左边和中线
@@ -92,7 +94,7 @@ def build(word):
 
     # 山
     defs, uses, tops, seen = [], [], [], {}
-    lines = (HERE / "pile.tsv").read_text().splitlines()
+    lines = (HERE / word["pile"]).read_text().splitlines()
     peak_x, peak = map(float, re.findall(r"[\d.]+", lines[0]))
     for line in lines[1:]:
         ch, x, y, angle, size, side, svg = line.split("\t")

@@ -1,7 +1,7 @@
 <p align="center"><a href="./README.md">简体中文</a> | English</p>
 
 <p align="center">
-  <img src="./assets/readme/hero-en.svg" width="100%" alt="XHot Todo: a desktop to-do list for the few things that matter today. In the animation, “Buy tea” is checked off and its six letters drop one by one onto a hill of characters.">
+  <img src="./assets/readme/hero-en.svg" width="100%" alt="XHot Todo: a desktop to-do list for the few things that matter today. In the animation, “Buy tea” is checked off and its six letters drop one by one onto a hill of letters.">
 </p>
 
 <p align="center">
