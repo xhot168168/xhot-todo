@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""生成 README 顶部的动画图 assets/readme/hero.svg。只在 macOS 上运行（文字轮廓用系统的苹方）。
+"""生成 README 顶部的动画图 assets/readme/hero.svg 和英文版 hero-en.svg。只在 macOS 上运行（文字轮廓用系统的苹方）。
 
     python3 design/readme-hero/build.py
 
@@ -12,11 +12,32 @@ import subprocess
 from pathlib import Path
 
 HERE = Path(__file__).parent
-OUT = HERE.parents[1] / "assets/readme/hero.svg"
+OUT = HERE.parents[1] / "assets/readme"
 W, H, LOOP = 1200, 620, 6.0
 BACK, TEXT, MUTED, DONE, ACCENT = "#CFE0DE", "#1B1B1A", "#3F5654", "#879593", "#0E7A7A"
 
-TASK, SIZE = "回复客户邮件", 60
+SIZE = 60
+# 两种语言的文字。任务去掉空格后都是六个字，对应 LANDINGS 的六个落点
+WORDS = {
+    "zh": {
+        "file": "hero.svg",
+        "task": "回复客户邮件",
+        "lines": ("做完一件事，", "让它", "掉下来，堆成山"),
+        "about": "只管「今天要做的几件事」的桌面待办",
+        "meta": "macOS · Windows　｜　Rust + GPUI",
+        "title": "XHot Todo：做完一件事，让它掉下来，堆成山",
+        "desc": "动画：勾掉「回复客户邮件」，删除线划过，六个字一个个掉下来，落在文字山上，山顶的小火苗 XHot 笑了。",
+    },
+    "en": {
+        "file": "hero-en.svg",
+        "task": "Buy tea",
+        "lines": ("Finish a task,", "watch it ", "fall and pile up"),
+        "about": "A desktop to-do list for the few things that matter today",
+        "meta": "macOS · Windows  |  Rust + GPUI",
+        "title": "XHot Todo: finish a task, watch it fall and pile up",
+        "desc": "Animation: “Buy tea” is checked off, a line strikes through it, and its six letters drop one by one onto a hill of characters. XHot, the little flame on top, smiles.",
+    },
+}
 ROW_X, ROW_Y = 694, 132  # 任务文字的左边和中线
 RING = (656, ROW_Y, 23)
 ZOOM, LEFT = 1.62, 592  # 山放大几倍，左边在哪
@@ -52,15 +73,15 @@ class Motion:
         self.css.append(f".{name}{{animation:{name} {n(LOOP)}s {ease} infinite}}")
 
 
-def main():
+def build(word):
     art = outlines([
-        ("task", "PingFangSC-Medium", SIZE, 0, TASK),
+        ("task", "PingFangSC-Medium", SIZE, 0, word["task"]),
         ("name", ".bold", 58, -1.2, "XHot Todo"),
-        ("line1", "PingFangSC-Semibold", 42, 0, "做完一件事，"),
-        ("line2a", "PingFangSC-Semibold", 42, 0, "让它"),
-        ("line2b", "PingFangSC-Semibold", 42, 0, "掉下来，堆成山"),
-        ("about", "PingFangSC-Regular", 23, 0, "只管「今天要做的几件事」的桌面待办"),
-        ("meta", "PingFangSC-Regular", 20, 0, "macOS · Windows　｜　Rust + GPUI"),
+        ("line1", "PingFangSC-Semibold", 42, 0, word["lines"][0]),
+        ("line2a", "PingFangSC-Semibold", 42, 0, word["lines"][1]),
+        ("line2b", "PingFangSC-Semibold", 42, 0, word["lines"][2]),
+        ("about", "PingFangSC-Regular", 23, 0, word["about"]),
+        ("meta", "PingFangSC-Regular", 20, 0, word["meta"]),
     ])
     motion = Motion()
 
@@ -91,8 +112,10 @@ def main():
     width, xs, paths = art["task"]
     base = ROW_Y + SIZE * 0.36
     grey, black = [], []
-    for i, (dx, d) in enumerate(zip(xs, paths)):
-        sx = ROW_X + dx + SIZE / 2
+    letters = [(dx, end - dx, d) for dx, end, d in zip(xs, [*xs[1:], width], paths) if d]
+    assert len(letters) == len(LANDINGS)
+    for i, (dx, wide, d) in enumerate(letters):
+        sx = ROW_X + dx + wide / 2
         hit = STRIKE[0] + (STRIKE[1] - STRIKE[0]) * (dx + SIZE * 0.35) / width
         grey.append(f'<path class="r{i}" transform="translate({n(ROW_X + dx)} {n(base)})" d="{d}"/>')
         motion.add(f"r{i}", [(0, "opacity:0"), (hit, "opacity:0"), (hit + 0.05, "opacity:1"), (FADE, "opacity:1"), (FADE + 0.45, "opacity:0"), (LOOP, "opacity:0")])
@@ -117,7 +140,7 @@ def main():
         frames += [(FADE, pose(ex, ey, spin, SMALL)), (FADE + 0.55, pose(ex, ey + 30, spin, SMALL, 0)), (FADE + 0.56, pose(sx, ROW_Y, 0, 1, 0)), (LOOP - 0.1, pose(sx, ROW_Y, 0, 1)), (LOOP, pose(sx, ROW_Y, 0, 1))]
         motion.add(f"f{i}", frames)
         still = f"translate({n(ex)} {n(ey)})rotate({spin % 360})scale({SMALL:.3f})"
-        black.append(f'<g class="f{i}" transform="{still}"><path transform="translate({-SIZE / 2} {n(base - ROW_Y)})" d="{d}"/></g>')
+        black.append(f'<g class="f{i}" transform="{still}"><path transform="translate({n(-wide / 2)} {n(base - ROW_Y)})" d="{d}"/></g>')
 
     # 圆圈、删除线、光标
     x, y, r = RING
@@ -144,14 +167,14 @@ def main():
 
     css = "".join(motion.css) + "@media(prefers-reduced-motion:reduce){*{animation:none!important}}"
     svg = f"""<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" aria-labelledby="title desc">
-<title id="title">XHot Todo：做完一件事，让它掉下来，堆成山</title>
-<desc id="desc">动画：勾掉「{TASK}」，删除线划过，六个字一个个掉下来，落在文字山上，山顶的小火苗 XHot 笑了。</desc>
+<title id="title">{word["title"]}</title>
+<desc id="desc">{word["desc"]}</desc>
 <!-- 由 design/readme-hero/build.py 生成，请改脚本，不要直接改这里。 -->
 <style>{css}</style>
 <defs><path id="flame" d="{flame}"/><clipPath id="inside"><use href="#flame"/></clipPath><filter id="soft" filterUnits="userSpaceOnUse" x="62" y="0" width="900" height="1060" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="20"/></filter><clipPath id="board"><rect width="{W}" height="{H}" rx="24"/></clipPath>{"".join(defs)}</defs>
 <g clip-path="url(#board)"><rect width="{W}" height="{H}" fill="{BACK}"/>
 <g id="intro"><g transform="translate(64 104)scale({84 / 900:.4f})translate(-62 -60)">{fire}{marks}</g>
-{words("name", 166, 167, TEXT)}{words("line1", 64, 276, TEXT)}{words("line2a", 64, 333, TEXT)}{words("line2b", 148, 333, ACCENT)}{words("about", 64, 400, MUTED)}{words("meta", 64, 471, MUTED)}</g>
+{words("name", 166, 167, TEXT)}{words("line1", 64, 276, TEXT)}{words("line2a", 64, 333, TEXT)}{words("line2b", n(64 + art["line2a"][0]), 333, ACCENT)}{words("about", 64, 400, MUTED)}{words("meta", 64, 471, MUTED)}</g>
 <g id="task"><circle cx="{x}" cy="{y}" r="{r - 1.5}" fill="none" stroke="{MUTED}" stroke-width="3"/>
 <g transform="translate({x} {y})"><g class="tick"><circle r="{r}" fill="{ACCENT}"/><path class="mark" d="M-10 1-3 8 10-7" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="40"/></g></g>
 <g fill="{DONE}">{"".join(grey)}</g>
@@ -163,9 +186,11 @@ def main():
 <g class="hand" opacity="0"><path d="M0 0V31L7.5 24.2 12.6 35.8 18.2 33.4 13.2 22H23.5Z" fill="{TEXT}" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/></g>
 </g></svg>
 """
-    OUT.write_text(svg)
-    print(f"{OUT}  {len(svg.encode()) / 1000:.0f} KB")
+    out = OUT / word["file"]
+    out.write_text(svg)
+    print(f"{out}  {len(svg.encode()) / 1000:.0f} KB")
 
 
 if __name__ == "__main__":
-    main()
+    for word in WORDS.values():
+        build(word)
