@@ -211,6 +211,17 @@ impl Shapes {
         let glyph = &self.glyphs[glyph];
         (glyph.width * size, glyph.height * size)
     }
+
+    /// 山里一个字平均占多大，单位是字号的平方。取一批固定的字来算。
+    fn mean_area(&mut self, lang: Lang) -> f32 {
+        let sample = heap::characters(lang, 160, &mut Random::new(3));
+        let ids: Vec<usize> = sample.into_iter().filter_map(|ch| self.id(ch)).collect();
+        let area = |id: &usize| {
+            let (width, height) = self.extent(*id, 1.);
+            width * height
+        };
+        ids.iter().map(area).sum::<f32>() / ids.len().max(1) as f32
+    }
 }
 
 /// 完成一条、撤销一条都会改动的整个画面。
@@ -294,11 +305,13 @@ impl Scene {
 
     fn heap(&mut self, lang: Lang, done: usize) -> Vec<NewLetter> {
         // 汉字接近方形，字母窄小，格子按语言取大小。摆好后还会塌下去一些，
-        // `sink` 是静止后与摆放时的高度比，实测得出。
-        let (cell, sink) = match lang {
-            Lang::Zh => (13.5, 0.77),
-            Lang::En => (10.5, 0.72),
+        // `sink` 是静止后与摆放时的高度比，用苹方实测得出，`area` 是当时每个字的平均面积。
+        // 别的字体字形大小不同，同样多的字堆得更高或更矮，按面积折算。
+        let (cell, sink, area) = match lang {
+            Lang::Zh => (13.5, 0.77, 0.676),
+            Lang::En => (10.5, 0.72, 0.352),
         };
+        let sink = sink * (self.shapes.mean_area(lang) / area).clamp(0.7, 1.4);
         let first = heap::cells_for_height(self.width, FIRST_HEIGHT / sink, cell);
         let most = heap::cells_for_height(self.width, self.max_height() * 0.9 / sink, cell);
         let count = (first + done).min(most).min(MAX_LETTERS);
@@ -1113,9 +1126,11 @@ mod tests {
     #[test]
     fn first_pile_is_about_the_right_height_and_still() {
         for lang in Lang::ALL {
-            let scene = scene(lang, 0);
+            let mut scene = scene(lang, 0);
             assert!(!scene.is_active(), "开场应直接静止");
             let (_, height) = scene.peak();
+            let area = scene.shapes.mean_area(lang);
+            println!("{lang:?} 高 {height}，字的平均面积 {area}");
             assert!((92. ..130.).contains(&height), "{lang:?} 高 {height}");
         }
     }
