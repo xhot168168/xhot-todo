@@ -53,6 +53,7 @@ impl Font {
             path: svg,
             bounds: [x, y, x + bounds.size.width, y + bounds.size.height].map(|v| v as f32),
             units_per_em: EM as f32,
+            stroke: 0.,
         })
     }
 }

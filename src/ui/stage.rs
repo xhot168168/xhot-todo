@@ -7,12 +7,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, Context, EntityId, Hsla, MouseDownEvent, MouseMoveEvent, PathBuilder, Pixels,
-    Point, ScaledPixels, SharedString, Size, TransformationMatrix, Window, canvas, div, point,
-    prelude::*, px, radians, size,
+    App, Context, EntityId, Hsla, MouseDownEvent, MouseMoveEvent, PathBuilder, Pixels,
+    SharedString, Size, TransformationMatrix, Window, canvas, div, point, prelude::*, px, radians,
+    size,
 };
 use jiff::civil::Date;
 
+use super::sprite::{Sprite as Art, offset};
 use super::task_list::NEW_ROW;
 use super::title::Rows;
 use super::widgets::{icon, pressable_on};
@@ -235,7 +236,8 @@ impl Stage {
                     name: name.clone(),
                     svg: glyph.svg.clone(),
                     // 按山里的字号取图，静止时才最清晰。
-                    size: size(px(glyph.width * PILE_SIZE), px(glyph.height * PILE_SIZE)),
+                    side: glyph.side * PILE_SIZE,
+                    radius: glyph.width.hypot(glyph.height) / 2. * PILE_SIZE,
                     center: sprite.center,
                     angle: sprite.angle,
                     scale: sprite.size / PILE_SIZE,
@@ -257,7 +259,8 @@ impl RingShift {
 struct Shape {
     name: SharedString,
     svg: Arc<str>,
-    size: Size<Pixels>,
+    side: f32,
+    radius: f32,
     center: (f32, f32),
     angle: f32,
     scale: f32,
@@ -279,27 +282,17 @@ impl Shape {
     }
 
     fn paint_at(&self, center: (f32, f32), color: Hsla, window: &mut Window, cx: &App) {
-        let dpr = window.scale_factor();
-        let scaled = |x: f32, y: f32| point(ScaledPixels(x * dpr), ScaledPixels(y * dpr));
-        // `paint_svg` 会把 bounds 取整到像素，直接用它定位，慢速移动时会抖。
-        // 所以 bounds 固定在原点，位置全部放进变换矩阵。
-        let (w, h) = (f32::from(self.size.width), f32::from(self.size.height));
-        let transform = TransformationMatrix::unit()
-            .translate(scaled(center.0, center.1))
+        let place = TransformationMatrix::unit()
+            .translate(offset(center.0, center.1))
             .rotate(radians(self.angle))
-            .scale(size(self.scale, self.scale))
-            .translate(scaled(-w / 2., -h / 2.));
-        let painted = window.paint_svg(
-            Bounds::new(Point::default(), self.size),
-            self.name.clone(),
-            Some(self.svg.as_bytes()),
-            transform,
-            color.opacity(self.opacity),
-            cx,
-        );
-        if let Err(error) = painted {
-            eprintln!("画 {} 失败：{error}", self.name);
-        }
+            .scale(size(self.scale, self.scale));
+        let art = Art {
+            name: self.name.clone(),
+            svg: &self.svg,
+            side: self.side,
+            radius: self.radius,
+        };
+        art.paint(place, color.opacity(self.opacity), window, cx);
     }
 }
 

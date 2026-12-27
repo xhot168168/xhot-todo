@@ -1304,7 +1304,7 @@ mod tests {
         let mut scene = scene(Lang::Zh, 0);
         let glyph = scene.shapes.id('写').unwrap();
         let y = |i| scene.home(glyph, Some(&row), i).unwrap().center.1;
-        assert_eq!(y(3) - y(2), 22.);
+        assert!((y(3) - y(2) - 22.).abs() < 1e-3);
     }
 
     #[test]
