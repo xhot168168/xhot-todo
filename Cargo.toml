@@ -31,6 +31,9 @@ ttf-parser = "0.25"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
+[build-dependencies]
+embed-resource = "3"
+
 [dev-dependencies]
 gpui = { version = "0.3", features = ["test-support"] }
 
