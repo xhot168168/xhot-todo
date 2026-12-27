@@ -2,7 +2,9 @@
 
 use std::path::PathBuf;
 
-use gpui::{Entity, EntityInputHandler as _, TestAppContext, VisualTestContext};
+use gpui::{
+    Entity, EntityInputHandler as _, Modifiers, Pixels, Point, TestAppContext, VisualTestContext,
+};
 
 use super::*;
 use crate::store::Settings;
@@ -297,4 +299,141 @@ fn words_are_reported_once_they_are_settled(cx: &mut TestAppContext) {
     it.cx.simulate_keystrokes("enter");
     assert!(seen.borrow().is_empty());
     assert_eq!(it.saved(), open(&[("周报v版 ab ok", false)]));
+}
+
+/// 列表里第 `index` 行、从左边数 `x` 处，在窗口里的位置；`down` 是离行顶多远。
+fn spot(it: &Fixture, index: usize, x: f32, down: f32) -> Point<Pixels> {
+    it.app.read_with(it.cx, |app, _| {
+        let row = app.list.bounds_for_item(index).unwrap();
+        point(px(x), row.top() + app.list.offset().y + px(down))
+    })
+}
+
+/// 从 `from` 按住拖到 `to`，松手并等它归位。
+fn drag(it: &mut Fixture, from: Point<Pixels>, to: Point<Pixels>) {
+    let none = Modifiers::default();
+    it.cx.simulate_mouse_down(from, MouseButton::Left, none);
+    for i in 1..=4 {
+        let at = from + (to - from) * (i as f32 / 4.);
+        it.cx.simulate_mouse_move(at, MouseButton::Left, none);
+        it.update(|_, _, cx| cx.notify());
+    }
+    it.cx.simulate_mouse_up(to, MouseButton::Left, none);
+    std::thread::sleep(Duration::from_millis(400));
+    it.update(|_, _, cx| cx.notify());
+    it.update(|app, _, _| assert!(app.drag.is_none(), "松手后应当归位"));
+}
+
+#[gpui::test]
+fn dragging_reorders_within_open_or_finished_tasks(cx: &mut TestAppContext) {
+    let mut it = Fixture::new("drag", Settings::default(), cx);
+    it.update(|app, _, cx| {
+        for title in ["一", "二", "三", "四", "五"] {
+            app.store.add(app.today, title);
+        }
+        app.store.set_done(4, true);
+        app.store.set_done(5, true);
+        cx.notify();
+    });
+    assert_eq!(shown(&it), ["一", "二", "三", "四", "五"]);
+    // 没做完的拖到最底下，停在没做完的末尾。
+    let (from, to) = (spot(&it, 0, 120., 20.), spot(&it, 4, 120., 200.));
+    drag(&mut it, from, to);
+    assert_eq!(shown(&it), ["二", "三", "一", "四", "五"]);
+    // 做完的拖到最顶上，停在做完的开头。
+    let (from, to) = (spot(&it, 4, 120., 20.), spot(&it, 0, 120., -100.));
+    drag(&mut it, from, to);
+    assert_eq!(shown(&it), ["二", "三", "一", "五", "四"]);
+    let done: Vec<bool> = it.saved().into_iter().map(|(_, done)| done).collect();
+    assert_eq!(done, [false, false, false, true, true], "拖动不会勾选");
+    // Esc 放弃。
+    let none = Modifiers::default();
+    let (from, to) = (spot(&it, 0, 120., 20.), spot(&it, 2, 120., 30.));
+    it.cx.simulate_mouse_down(from, MouseButton::Left, none);
+    it.cx.simulate_mouse_move(to, MouseButton::Left, none);
+    it.update(|_, _, cx| cx.notify());
+    assert_eq!(
+        shown(&it),
+        ["三", "一", "二", "五", "四"],
+        "拖动时就让出位置"
+    );
+    it.cx.dispatch_action(Dismiss);
+    assert_eq!(shown(&it), ["二", "三", "一", "五", "四"]);
+}
+
+#[gpui::test]
+fn clicking_the_title_toggles_it(cx: &mut TestAppContext) {
+    let mut it = Fixture::new("click", Settings::default(), cx);
+    it.update(|app, _, cx| {
+        app.store.add(app.today, "点文字");
+        cx.notify();
+    });
+    let at = spot(&it, 0, 70., 20.);
+    it.cx.simulate_click(at, Modifiers::default());
+    assert_eq!(it.saved(), open(&[("点文字", true)]));
+    it.cx.simulate_click(at, Modifiers::default());
+    assert_eq!(it.saved(), open(&[("点文字", false)]));
+}
+
+#[gpui::test]
+fn past_days_are_read_only(cx: &mut TestAppContext) {
+    let mut it = Fixture::new("past", Settings::default(), cx);
+    it.update(|app, _, cx| {
+        let day = week::shift(app.today, -1);
+        for title in ["一", "二", "三"] {
+            app.store.add(day, title);
+        }
+        app.store.set_done(3, true);
+        app.select(day, cx);
+    });
+    let circle = spot(&it, 0, 31., 20.);
+    let title = spot(&it, 1, 70., 20.);
+    it.cx.simulate_click(circle, Modifiers::default());
+    it.cx.simulate_click(title, Modifiers::default());
+    let (from, to) = (spot(&it, 0, 120., 20.), spot(&it, 1, 120., 35.));
+    drag(&mut it, from, to);
+    it.update(|app, window, cx| {
+        app.start_adding(window, cx);
+        app.start_editing(1, window, cx);
+        app.delete(1, cx);
+        app.toggle_done(1, true, cx);
+        app.undo_latest(cx);
+    });
+    assert!(!it.is_editing());
+    assert_eq!(shown(&it), ["一", "二", "三"]);
+    let (store, _) = Store::open(&it.dir);
+    let done: Vec<bool> = store.tasks().map(|task| task.is_done()).collect();
+    assert_eq!(done, [false, false, true]);
+    // 明天照常可以改。
+    it.update(|app, window, cx| {
+        app.select(week::shift(app.today, 1), cx);
+        app.start_adding(window, cx);
+    });
+    assert!(it.is_editing());
+}
+
+#[gpui::test]
+fn long_titles_take_two_lines_then_get_cut(cx: &mut TestAppContext) {
+    let mut it = Fixture::new("lines", Settings::default(), cx);
+    it.cx.simulate_resize(size(px(380.), px(720.)));
+    it.update(|app, _, cx| {
+        for count in [4, 30, 100] {
+            app.store.add(app.today, &"字".repeat(count));
+        }
+        cx.notify();
+    });
+    let heights: Vec<f32> = (0..3)
+        .map(|i| {
+            it.app.read_with(it.cx, |app, _| {
+                app.list.bounds_for_item(i).unwrap().size.height.into()
+            })
+        })
+        .collect();
+    assert_eq!(heights, [40., 62., 62.]);
+    it.app.read_with(it.cx, |app, _| {
+        let rows = app.stage.rows.borrow();
+        assert_eq!([1, 2, 3].map(|id| rows[&id].cut), [false, false, true]);
+        assert_eq!(rows[&3].pens.len(), 100);
+        assert_eq!(rows[&2].lines.len(), 2);
+    });
 }

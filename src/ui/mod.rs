@@ -11,6 +11,7 @@ macro_rules! shortcut {
     };
 }
 
+mod drag;
 mod icons;
 mod palette;
 mod pin;
@@ -142,6 +143,8 @@ pub struct TodoApp {
     /// 已删除、正在淡出的任务。
     leaving: Vec<Task>,
     places: task_list::Places,
+    /// 按住或拖着的那一行。
+    drag: Option<drag::Drag>,
     /// 主题色那一排是否展开。
     palette: bool,
     backup: Option<PathBuf>,
@@ -178,6 +181,7 @@ impl TodoApp {
             editor: None,
             leaving: Vec::new(),
             places: task_list::Places::default(),
+            drag: None,
             palette: false,
             backup,
             dragging_window: false,
@@ -299,6 +303,7 @@ impl TodoApp {
             }
             self.hide_undo();
             self.leaving.clear();
+            self.drag = None;
             self.list.set_offset(point(px(0.), px(0.)));
             cx.notify();
         }
@@ -346,7 +351,10 @@ impl Render for TodoApp {
             .line_height(px(22.))
             .key_context("TodoApp")
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &Dismiss, _, cx| this.close_palette(cx)))
+            .on_action(cx.listener(|this, _: &Dismiss, _, cx| {
+                this.close_palette(cx);
+                this.drop_row(false, cx);
+            }))
             .capture_key_down(cx.listener(|this, _, _, cx| this.touch(cx)))
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.touch(cx)))
             .on_scroll(cx.listener(|this, _, _, cx| this.touch(cx)))
@@ -368,6 +376,7 @@ impl Render for TodoApp {
             .child(self.render_stage())
             .children(self.render_undo(window, cx))
             .children(self.render_palette(cx))
+            .children(self.render_drag(cx))
     }
 }
 

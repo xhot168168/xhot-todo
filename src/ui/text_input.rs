@@ -13,7 +13,7 @@ use gpui::{
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::title::baseline;
-use crate::scene::Row;
+use crate::scene::{Line, Row};
 
 const CONTEXT: &str = "TextInput";
 const CARET: Pixels = px(1.5);
@@ -188,8 +188,13 @@ impl TextInput {
         };
         Some(Row {
             pens: self.text.char_indices().map(|(at, _)| x(at)).collect(),
-            end: x(self.text.len()),
-            baseline: (bounds.top() + baseline(line, bounds.size.height)).into(),
+            lines: vec![Line {
+                first: 0,
+                left: bounds.left().into(),
+                end: x(self.text.len()),
+                baseline: (bounds.top() + baseline(line, bounds.size.height)).into(),
+            }],
+            cut: false,
         })
     }
 

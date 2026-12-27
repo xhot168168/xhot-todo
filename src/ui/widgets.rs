@@ -3,10 +3,11 @@
 use std::f32::consts::{PI, TAU};
 
 use gpui::{
-    Bounds, Div, ElementId, Hsla, PathBuilder, Pixels, Point, SharedString, Stateful, Svg, Window,
-    canvas, div, fill, point, prelude::*, px, size, svg,
+    Bounds, Context, Div, ElementId, Hsla, PathBuilder, Pixels, Point, SharedString, Stateful, Svg,
+    Window, canvas, div, fill, point, prelude::*, px, size, svg,
 };
 
+use super::FONT;
 use super::ripple::ripple;
 use crate::theme::Theme;
 
@@ -125,5 +126,31 @@ fn paint_arc(
     }
     if let Ok(path) = path.build() {
         window.paint_path(path, color);
+    }
+}
+
+/// 悬停时显示的全文。
+pub struct Hint {
+    pub text: SharedString,
+    pub theme: Theme,
+}
+
+impl Render for Hint {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let theme = &self.theme;
+        div()
+            .max_w(px(300.))
+            .px(px(10.))
+            .py(px(7.))
+            .rounded(px(8.))
+            .bg(theme.surface)
+            .border_1()
+            .border_color(theme.border)
+            .shadow_md()
+            .font_family(FONT)
+            .text_size(px(13.))
+            .line_height(px(19.))
+            .text_color(theme.text)
+            .child(self.text.clone())
     }
 }

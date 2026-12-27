@@ -4,22 +4,29 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, Entity, Focusable as _, MouseButton,
-    Subscription, Window, div, prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, AnyView, App, ClickEvent, Context, Div, Entity,
+    Focusable as _, MouseButton, MouseDownEvent, SharedString, Stateful, Subscription, Window, div,
+    prelude::*, px, svg,
 };
 use jiff::civil::Date;
 
+use super::drag::Drag;
 use super::text_input::{InputEvent, TextInput};
 use super::title::{Layer, Title};
-use super::widgets::{icon, icon_button, pressable};
+use super::widgets::{Hint, icon, pressable, tool};
 use super::{TodoApp, icons};
 use crate::store::{MAX_TITLE, Task};
-use crate::theme::blend;
+use crate::theme::{Theme, blend};
 
+/// 标题只有一行时的行高。
 const ROW: f32 = 40.;
+/// 滚到底时，最后一行下面留出的空，不让它被 XHot 头顶的撤销按钮挡住。
+pub const SPARE: f32 = 38.;
 const FADE: Duration = Duration::from_millis(180);
 /// 一行滑到新位置用多久。
-const SLIDE: f32 = 0.38;
+pub const SLIDE: f32 = 0.38;
+/// 行尾小按钮的边长。
+const ACTION: f32 = 26.;
 /// 正在新增的那一行的编号，任务用不到这么大。
 pub const NEW_ROW: u64 = u64::MAX;
 
@@ -47,29 +54,50 @@ impl Listed<'_> {
 pub struct Places {
     date: Option<Date>,
     order: Vec<u64>,
+    /// 各行上一次画出来有多高。
+    heights: HashMap<u64, f32>,
     /// 出发时离新位置多远，以及何时出发。
     slides: HashMap<u64, (f32, Instant)>,
 }
 
+/// 慢起慢停。
+pub fn ease(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
 impl Places {
-    fn follow(&mut self, date: Date, order: Vec<u64>, now: Instant) {
+    fn height(&self, id: u64) -> f32 {
+        self.heights.get(&id).copied().unwrap_or(ROW)
+    }
+
+    /// 按 `order` 排列时，各行的顶边在哪。
+    fn tops(&self, order: &[u64]) -> HashMap<u64, f32> {
+        let mut top = 0.;
+        let place = |id: &u64| {
+            let at = (*id, top);
+            top += self.height(*id);
+            at
+        };
+        order.iter().map(place).collect()
+    }
+
+    /// `held` 是正被拖着的那一行，它自己跟着鼠标走。
+    fn follow(&mut self, date: Date, order: Vec<u64>, held: Option<u64>, now: Instant) {
         self.slides
             .retain(|_, (_, since)| (now - *since).as_secs_f32() < SLIDE);
         if self.date != Some(date) {
             self.date = Some(date);
             self.slides.clear();
         } else if self.order != order {
-            let before: HashMap<u64, f32> = self
-                .order
-                .iter()
-                .enumerate()
-                .map(|(i, id)| (*id, i as f32 * ROW + self.offset(*id, now)))
-                .collect();
-            for (i, id) in order.iter().enumerate() {
+            let before = self.tops(&self.order);
+            for (id, top) in self.tops(&order) {
+                let gap = before
+                    .get(&id)
+                    .map_or(0., |from| from + self.offset(id, now) - top);
                 // 正在打字的那一行不滑，免得光标追不上。
-                let gap = before.get(id).map_or(0., |from| from - i as f32 * ROW);
-                if gap != 0. && *id != NEW_ROW {
-                    self.slides.insert(*id, (gap, now));
+                if gap != 0. && id != NEW_ROW && Some(id) != held {
+                    self.slides.insert(id, (gap, now));
                 }
             }
         }
@@ -79,8 +107,7 @@ impl Places {
     /// 这一行此刻离自己的位置多远。
     fn offset(&self, id: u64, now: Instant) -> f32 {
         self.slides.get(&id).map_or(0., |(from, since)| {
-            let t = ((now - *since).as_secs_f32() / SLIDE).min(1.);
-            from * (1. - t * t * (3. - 2. * t))
+            from * (1. - ease((now - *since).as_secs_f32() / SLIDE))
         })
     }
 
@@ -88,6 +115,10 @@ impl Places {
     fn forget(&mut self, id: u64) {
         self.order.retain(|other| *other != id);
     }
+}
+
+fn hint(text: SharedString, theme: Theme, cx: &mut App) -> AnyView {
+    cx.new(|_| Hint { text, theme }).into()
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -119,12 +150,23 @@ impl Editor {
 }
 
 impl TodoApp {
+    /// 过去的日子只能看，不能改。
+    pub(super) fn is_past(&self) -> bool {
+        self.selected < self.today
+    }
+
     pub(super) fn start_adding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_past() {
+            return;
+        }
         self.open_editor(Target::New(self.selected), "", window, cx);
         self.scroll_to_row(NEW_ROW);
     }
 
-    fn start_editing(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn start_editing(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_past() {
+            return;
+        }
         let title = self
             .store
             .tasks_on(self.selected)
@@ -164,7 +206,9 @@ impl TodoApp {
     fn submit_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = &self.editor else { return };
         let input = editor.input.clone();
+        // 写着写着过了零点：存下这一条就结束，不再往昨天添加。
         if let Target::New(date) = editor.target
+            && date >= self.today
             && let Some(id) = self.add(date, input.read(cx).text())
         {
             self.stage.scene.redirect_lifts(NEW_ROW, id);
@@ -192,8 +236,8 @@ impl TodoApp {
         cx.notify();
     }
 
-    /// 从上到下的各行：没做完的按添加顺序在前，做完的按完成先后排在后面。
-    /// 删除线还没划完的，暂时留在原位。
+    /// 从上到下的各行：没做完的在前，默认按添加顺序；做完的在后，默认按完成先后。
+    /// 删除线还没划完的，暂时留在原位；正被拖着的，排在鼠标附近该去的地方。
     fn listed(&self) -> Vec<Listed<'_>> {
         let editor = self.editor.as_ref().map(|editor| editor.target);
         let new = matches!(editor, Some(Target::New(_))).then_some(Listed::New);
@@ -205,15 +249,78 @@ impl TodoApp {
             .chain(new)
             .collect();
         rows.sort_by_key(|row| {
-            let done_at = match row {
-                Listed::Task(task) | Listed::Leaving(task) => task.done_at,
-                Listed::New => None,
+            let (sunk, place) = match row {
+                Listed::Task(task) | Listed::Leaving(task) => (task.done_place(), task.place()),
+                Listed::New => (None, NEW_ROW),
             };
-            let sunk = done_at.filter(|_| !self.stage.scene.is_striking(row.id()));
-            // 没做完的是 `None`，排在前面；编号就是添加顺序。
-            (sunk, row.id())
+            // 没做完的是 `None`，排在前面。
+            let sunk = sunk.filter(|_| !self.stage.scene.is_striking(row.id()));
+            (sunk, place)
         });
+        if let Some(drag) = self
+            .drag
+            .as_ref()
+            .filter(|drag| drag.lifted && drag.is_held())
+            && let Some(from) = rows.iter().position(|row| row.id() == drag.id)
+        {
+            let row = rows.remove(from);
+            let start = self.section(&rows, self.is_sunk(row)).start;
+            rows.insert((start + drag.at).min(rows.len()), row);
+        }
         rows
+    }
+
+    fn is_sunk(&self, row: Listed) -> bool {
+        match row {
+            Listed::Task(task) | Listed::Leaving(task) => {
+                task.is_done() && !self.stage.scene.is_striking(task.id)
+            }
+            Listed::New => false,
+        }
+    }
+
+    /// 做完的或没做完的那一段。正在新增的输入框始终在没做完的最后，不算在内。
+    fn section(&self, rows: &[Listed], sunk: bool) -> std::ops::Range<usize> {
+        let middle = rows
+            .iter()
+            .position(|row| self.is_sunk(*row))
+            .unwrap_or(rows.len());
+        if sunk {
+            middle..rows.len()
+        } else {
+            let new = rows.iter().position(|row| matches!(row, Listed::New));
+            0..new.unwrap_or(middle)
+        }
+    }
+
+    /// 和 `id` 同类的其他行：它们上面有多高，以及各自的高度。
+    pub(super) fn neighbors(&self, id: u64) -> (f32, Vec<f32>) {
+        let mut rows = self.listed();
+        let Some(from) = rows.iter().position(|row| row.id() == id) else {
+            return (0., Vec::new());
+        };
+        let row = rows.remove(from);
+        let section = self.section(&rows, self.is_sunk(row));
+        let height = |row: &Listed| self.places.height(row.id());
+        let above = rows[..section.start].iter().map(height).sum();
+        (above, rows[section].iter().map(height).collect())
+    }
+
+    /// 和 `id` 一起重新排列的各条任务，按此刻的先后。
+    pub(super) fn peers(&self, id: u64) -> Vec<u64> {
+        let done = |id| self.store.tasks().any(|t| t.id == id && t.is_done());
+        let rows = self.listed();
+        let ids = rows.iter().filter_map(|row| match row {
+            Listed::Task(task) if task.is_done() == done(id) => Some(task.id),
+            _ => None,
+        });
+        ids.collect()
+    }
+
+    /// 这一行的顶边离列表开头多远。
+    pub(super) fn top_of(&self, id: u64) -> Option<f32> {
+        let order: Vec<u64> = self.listed().into_iter().map(Listed::id).collect();
+        self.places.tops(&order).get(&id).copied()
     }
 
     #[cfg(test)]
@@ -227,8 +334,15 @@ impl TodoApp {
 
     /// 跟上各行的新顺序。返回是否还有行在滑动。
     pub(super) fn tick_places(&mut self) -> bool {
+        for (i, id) in self.places.order.iter().enumerate() {
+            if let Some(bounds) = self.list.bounds_for_item(i) {
+                self.places.heights.insert(*id, bounds.size.height.into());
+            }
+        }
         let order = self.listed().into_iter().map(Listed::id).collect();
-        self.places.follow(self.selected, order, Instant::now());
+        let held = self.drag.as_ref().map(|drag| drag.id);
+        self.places
+            .follow(self.selected, order, held, Instant::now());
         !self.places.slides.is_empty()
     }
 
@@ -270,7 +384,8 @@ impl TodoApp {
     }
 
     pub(super) fn toggle_done(&mut self, id: u64, done: bool, cx: &mut Context<Self>) {
-        let Some(task) = self.store.tasks().find(|task| task.id == id) else {
+        let task = self.store.tasks().find(|task| task.id == id);
+        let Some(task) = task.filter(|task| task.date >= self.today) else {
             return;
         };
         let (title, date) = (task.title.clone(), task.date);
@@ -290,9 +405,10 @@ impl TodoApp {
 
     pub(super) fn delete(&mut self, id: u64, cx: &mut Context<Self>) {
         let date = self.store.tasks().find(|t| t.id == id).map(|t| t.date);
-        if let Some(date) = date {
-            self.shift_ring(date);
-        }
+        let Some(date) = date.filter(|date| *date >= self.today) else {
+            return;
+        };
+        self.shift_ring(date);
         let Some(task) = self.store.remove(id) else {
             return;
         };
@@ -311,7 +427,8 @@ impl TodoApp {
     }
 
     pub(super) fn render_tasks(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let theme = &self.theme;
+        let held = self.drag.as_ref().filter(|drag| drag.lifted);
+        let held = held.map(|drag| drag.id);
         let editing = self.editor.as_ref().map(|editor| editor.target);
         let now = Instant::now();
         let rows: Vec<_> = self
@@ -320,6 +437,11 @@ impl TodoApp {
             .map(|row| {
                 let offset = self.places.offset(row.id(), now);
                 let row = match row {
+                    // 它正被拖着，画在上层，这里只留出空位。
+                    Listed::Task(task) if held == Some(task.id) => {
+                        div().h(px(self.places.height(task.id))).into_any_element()
+                    }
+                    Listed::Task(task) if self.is_past() => self.render_still(task),
                     Listed::Leaving(task) => self.render_leaving(task),
                     Listed::Task(task) if editing != Some(Target::Existing(task.id)) => {
                         self.render_task(task, cx)
@@ -337,20 +459,44 @@ impl TodoApp {
             .overflow_y_scroll()
             .track_scroll(&self.list)
             .px(px(12.))
-            // 滚到底时，最后一行不被 XHot 头顶的撤销按钮挡住。
-            .pb(px(38.))
+            .pb(px(SPARE))
             .mb(px(self.stage.reserve()))
             .children(rows)
-            .when(empty, |list| {
-                list.child(
-                    div()
-                        .pt(px(56.))
-                        .flex()
-                        .justify_center()
-                        .text_size(px(14.))
-                        .text_color(theme.secondary)
-                        .child(self.texts().empty),
-                )
+            .when(empty, |list| list.child(self.render_empty()))
+    }
+
+    /// 一条任务也没有时的插图和说明。
+    fn render_empty(&self) -> impl IntoElement + use<> {
+        let theme = &self.theme;
+        let art = |data: &'static str, color| {
+            svg()
+                .data(data.as_bytes())
+                .absolute()
+                .inset_0()
+                .size_full()
+                .text_color(color)
+        };
+        let paper = blend(theme.background, theme.secondary, 0.75);
+        div()
+            .pt(px(44.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(12.))
+            .text_size(px(14.))
+            .text_color(theme.secondary)
+            .child(
+                div()
+                    .relative()
+                    .w(px(132.))
+                    .h(px(108.))
+                    .child(art(icons::EMPTY_PAPER, paper))
+                    .child(art(icons::EMPTY_PENCIL, theme.accent)),
+            )
+            .child(if self.is_past() {
+                self.texts().empty_past
+            } else {
+                self.texts().empty
             })
     }
 
@@ -358,21 +504,44 @@ impl TodoApp {
         const GROUP: &str = "task";
         let theme = &self.theme;
         let (id, done) = (task.id, task.is_done());
+        // 鼠标移到这一行才出现的小按钮。
+        let action = |id: &'static str, data, label| {
+            tool(id, label, theme)
+                .mt(px(7.))
+                .size(px(ACTION))
+                .child(icon(data, 15., theme.secondary))
+                .invisible()
+                .group_hover(GROUP, |style| style.visible())
+                // 按在按钮上不算拖动。
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        };
         pressable(("task", id), 10., theme)
             .group(GROUP)
             .aria_label(task.title.clone())
             .cursor_default()
-            .h(px(ROW))
+            .min_h(px(ROW))
             .flex()
-            .items_center()
+            .items_start()
             .pl(px(4.))
             .pr(px(6.))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    if let Some(top) = this.top_of(id) {
+                        let list = this.list.bounds().top() + this.list.offset().y;
+                        let mouse = event.position.y.into();
+                        this.drag = Some(Drag::new(id, mouse, f32::from(list) + top));
+                        cx.notify();
+                    }
+                }),
+            )
             .child(
                 div()
                     .id("check")
                     .aria_label(self.texts().done)
                     .relative()
                     .flex_none()
+                    .mt(px(5.))
                     .size(px(30.))
                     .rounded_full()
                     .flex()
@@ -386,33 +555,66 @@ impl TodoApp {
                         this.toggle_done(id, !done, cx);
                     })),
             )
-            .child(self.render_title(task))
             .child(
-                icon_button(
-                    "delete",
-                    icons::CLOSE,
-                    self.texts().delete,
-                    theme.secondary,
-                    theme,
-                )
-                .invisible()
-                .group_hover(GROUP, |style| style.visible())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.delete(id, cx);
-                })),
+                self.render_title(task)
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        // 连击只算一下：勾掉后这一行会移走，第二下可能点到别的任务。
+                        if event.click_count() <= 1 {
+                            this.toggle_done(id, !done, cx);
+                        }
+                    })),
             )
-            .on_click(
-                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                    if event.click_count() == 2 {
+            .child(if done {
+                // 占住编辑按钮的位置，勾选前后标题的折行才不会变。
+                div().w(px(ACTION)).flex_none().into_any_element()
+            } else {
+                action("edit", icons::PENCIL, self.texts().rename)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
                         this.start_editing(id, window, cx);
-                    }
-                }),
+                    }))
+                    .into_any_element()
+            })
+            .child(
+                action("delete", icons::CLOSE, self.texts().delete).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.delete(id, cx);
+                    },
+                )),
             )
             .into_any_element()
     }
 
-    fn render_title(&self, task: &Task) -> impl IntoElement + use<> {
+    /// 只显示、不能操作的一行：过去的日子，或正被拖着。
+    pub(super) fn render_still(&self, task: &Task) -> AnyElement {
+        div()
+            .id(("still", task.id))
+            .min_h(px(ROW))
+            .flex()
+            .items_start()
+            .pl(px(4.))
+            .pr(px(6. + 2. * ACTION))
+            .child(self.render_mark(task))
+            .child(self.render_title(task))
+            .into_any_element()
+    }
+
+    /// 不能点的圆圈。
+    fn render_mark(&self, task: &Task) -> impl IntoElement + use<> {
+        let done = task.is_done() || self.stage.scene.is_task_returning(task.id);
+        div()
+            .mt(px(5.))
+            .size(px(30.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(self.render_circle(done))
+    }
+
+    fn render_title(&self, task: &Task) -> Stateful<Div> {
         let color = |lit| {
             if lit {
                 self.theme.text
@@ -443,7 +645,15 @@ impl TodoApp {
                 ..layer(Layer::Strike(length))
             })
         });
-        div().flex_1().min_w_0().pl(px(4.)).child(
+        let theme = self.theme;
+        let full: SharedString = task.title.clone().into();
+        let rows = self.stage.rows.borrow();
+        let cut = rows.get(&task.id).is_some_and(|row| row.cut) && self.drag.is_none();
+        let title = div().id("title").flex_1().min_w_0().pl(px(4.)).py(px(9.));
+        let title = title.when(cut, |title| {
+            title.tooltip(move |_, cx| hint(full.clone(), theme, cx))
+        });
+        title.child(
             div()
                 .relative()
                 .child(layer(Layer::Text))
@@ -479,24 +689,14 @@ impl TodoApp {
     }
 
     fn render_leaving(&self, task: &Task) -> AnyElement {
+        let rows = self.stage.rows.borrow();
+        let lines = rows.get(&task.id).map_or(1, |row| row.lines.len().max(1));
+        let height = ROW + (lines - 1) as f32 * 22.;
         div()
-            .h(px(ROW))
             .overflow_hidden()
-            .flex()
-            .items_center()
-            .pl(px(4.))
-            .child(
-                div()
-                    .size(px(30.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(self.render_circle(task.is_done())),
-            )
-            .child(self.render_title(task))
-            .with_animation(("leaving", task.id), Animation::new(FADE), |row, t| {
-                row.opacity(1. - t).h(px(ROW * (1. - t)))
+            .child(self.render_still(task))
+            .with_animation(("leaving", task.id), Animation::new(FADE), move |row, t| {
+                row.opacity(1. - t).h(px(height * (1. - t)))
             })
             .into_any_element()
     }

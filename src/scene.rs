@@ -59,9 +59,28 @@ type Point = (f32, f32);
 pub struct Row {
     /// 每个字的落笔点横坐标，没显示出来的字都落在省略号处。
     pub pens: Vec<f32>,
+    /// 折成的各行，从上到下。
+    pub lines: Vec<Line>,
+    /// 放不下，末尾用了省略号。
+    pub cut: bool,
+}
+
+/// 折行后的一行。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Line {
+    /// 从第几个字开始。
+    pub first: usize,
+    pub left: f32,
     /// 显示出来的文字的右端。
     pub end: f32,
     pub baseline: f32,
+}
+
+impl Row {
+    /// 第 `index` 个字在第几行。
+    fn line_of(&self, index: usize) -> Option<usize> {
+        self.lines.iter().rposition(|line| line.first <= index)
+    }
 }
 
 /// 要画的一个字。
@@ -481,7 +500,8 @@ impl Scene {
         Some(Pose {
             center: (
                 row.pens.get(index)? + (shape.left + shape.width / 2.) * ROW_SIZE,
-                row.baseline - (shape.top - shape.height / 2.) * ROW_SIZE,
+                row.lines[row.line_of(index)?].baseline
+                    - (shape.top - shape.height / 2.) * ROW_SIZE,
             ),
             angle: 0.,
             size: ROW_SIZE,
@@ -990,22 +1010,28 @@ fn sprite(glyph: usize, pose: Pose, opacity: f32) -> Sprite {
 fn marks(count: usize, row: Option<&Row>) -> (Vec<f32>, f32) {
     if let Some(row) = row
         && row.pens.len() == count
-        && let Some(left) = row.pens.first()
-        && row.end > *left
     {
-        let width = row.end - left;
-        let next = row.pens.iter().skip(1).chain([&row.end]);
-        let marks = row.pens.iter().zip(next);
-        // 藏在省略号里的字，落笔点都一样。
-        return (
-            marks
-                .map(|(pen, next)| {
-                    let middle = (pen + next.min(pen + ROW_SIZE)) / 2.;
-                    ((middle - left) / width).min(1.)
-                })
-                .collect(),
-            width,
-        );
+        // 先划完上一行再划下一行，所以把各行首尾相接来算。
+        let widths = row.lines.iter().map(|line| (line.end - line.left).max(0.));
+        let width: f32 = widths.clone().sum();
+        let marks: Option<Vec<f32>> = (0..count)
+            .map(|i| {
+                let at = row.line_of(i)?;
+                let line = &row.lines[at];
+                let pen = row.pens[i];
+                // 藏在省略号里的字，落笔点都一样。
+                let next = match row.pens.get(i + 1) {
+                    Some(next) if row.line_of(i + 1) == Some(at) => *next,
+                    _ => line.end,
+                };
+                let middle = (pen + next.min(pen + ROW_SIZE)) / 2.;
+                let before: f32 = widths.clone().take(at).sum();
+                Some(((before + middle - line.left) / width).min(1.))
+            })
+            .collect();
+        if let Some(marks) = marks.filter(|_| width > 0.) {
+            return (marks, width);
+        }
     }
     let marks = (0..count).map(|i| (i as f32 + 0.5) / count as f32);
     (marks.collect(), count as f32 * ROW_SIZE)
@@ -1061,9 +1087,14 @@ mod tests {
         HashMap::from([(
             task,
             Row {
-                end: 50. + title.chars().count() as f32 * 15.,
                 pens,
-                baseline: 200.,
+                lines: vec![Line {
+                    first: 0,
+                    left: 50.,
+                    end: 50. + title.chars().count() as f32 * 15.,
+                    baseline: 200.,
+                }],
+                cut: false,
             },
         )])
     }
@@ -1226,13 +1257,39 @@ mod tests {
     fn letters_hidden_by_the_ellipsis_leave_last() {
         let row = Row {
             pens: vec![0., 15., 30., 45., 45., 45.],
-            end: 60.,
-            baseline: 0.,
+            lines: vec![Line {
+                end: 60.,
+                ..Line::default()
+            }],
+            cut: true,
         };
         let (marks, width) = marks(6, Some(&row));
         assert_eq!(width, 60.);
         assert!(marks.is_sorted() && marks[5] <= 1.);
         assert_eq!(marks[3], marks[4]);
+    }
+
+    #[test]
+    fn strike_crosses_the_first_line_before_the_second() {
+        let line = |first, end, baseline| Line {
+            first,
+            left: 10.,
+            end,
+            baseline,
+        };
+        let row = Row {
+            pens: vec![10., 25., 40., 10., 25.],
+            lines: vec![line(0, 55., 20.), line(3, 40., 42.)],
+            cut: false,
+        };
+        let (marks, width) = marks(5, Some(&row));
+        assert_eq!(width, 75.);
+        assert!(marks.is_sorted_by(|a, b| a < b), "{marks:?}");
+        assert!(marks[2] < 0.6 && marks[3] > 0.6, "{marks:?}");
+        let mut scene = scene(Lang::Zh, 0);
+        let glyph = scene.shapes.id('写').unwrap();
+        let y = |i| scene.home(glyph, Some(&row), i).unwrap().center.1;
+        assert_eq!(y(3) - y(2), 22.);
     }
 
     #[test]

@@ -107,7 +107,8 @@ impl TodoApp {
                     .child(title)
                     .on_click(cx.listener(|this, _, _, cx| this.select(this.today, cx))),
             )
-            .child(
+            // 过去的日子只能看。
+            .children((!self.is_past()).then(|| {
                 pressable("add", 8., theme)
                     .flex()
                     .items_center()
@@ -119,7 +120,7 @@ impl TodoApp {
                     .text_color(theme.accent)
                     .child(texts.add)
                     .child(icon(icons::PLUS, 15., theme.accent))
-                    .on_click(cx.listener(|this, _, window, cx| this.start_adding(window, cx))),
-            )
+                    .on_click(cx.listener(|this, _, window, cx| this.start_adding(window, cx)))
+            }))
     }
 }

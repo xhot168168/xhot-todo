@@ -368,11 +368,12 @@ impl TodoApp {
     }
 
     pub(super) fn tick_stage(&mut self, window: &Window, cx: &Context<Self>) {
-        let can_undo = self.store.latest_done(self.selected).is_some();
+        let can_undo = !self.is_past() && self.store.latest_done(self.selected).is_some();
         self.place_editor(cx);
         let active = self.stage.tick(window.viewport_size(), can_undo);
         // 删除线划完的那一刻起，各行开始换位置。
-        let sliding = self.tick_places();
+        let dragging = self.tick_drag();
+        let sliding = self.tick_places() || dragging;
         let shifting = self.tick_theme() || sliding;
         // 换一个编号，之前约好的重绘随之作废，免得几条约定叠在一起越画越勤。
         let turn = self.stage.turn.get() + 1;
@@ -449,7 +450,7 @@ impl TodoApp {
         if at != before {
             self.touch(cx);
         }
-        if self.palette {
+        if self.palette || self.drag.as_ref().is_some_and(|drag| drag.lifted) {
             self.stage.scene.stop_stirring();
             return;
         }

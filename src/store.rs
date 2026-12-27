@@ -17,15 +17,31 @@ const VERSION: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Task {
-    /// 递增，同时就是添加顺序。
+    /// 递增；没手动排过时，就是排列顺序。
     pub id: u64,
     pub title: String,
     pub date: Date,
     #[serde(default)]
     pub done_at: Option<Timestamp>,
+    /// 手动拖动后，在没做完的里面排第几；撤销完成时据此回到原处。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    order: Option<u64>,
+    /// 手动拖动后，在做完的里面排在哪。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    done_order: Option<Timestamp>,
 }
 
 impl Task {
+    /// 在没做完的任务里的先后。
+    pub fn place(&self) -> u64 {
+        self.order.unwrap_or(self.id)
+    }
+
+    /// 在做完的任务里的先后；没做完时是 `None`。
+    pub fn done_place(&self) -> Option<Timestamp> {
+        self.done_at.map(|at| self.done_order.unwrap_or(at))
+    }
+
     pub fn is_done(&self) -> bool {
         self.done_at.is_some()
     }
@@ -148,6 +164,8 @@ impl Store {
             title,
             date,
             done_at: None,
+            order: None,
+            done_order: None,
         });
         self.save();
         Some(id)
@@ -172,8 +190,37 @@ impl Store {
             && task.is_done() != done
         {
             task.done_at = done.then(Timestamp::now);
+            task.done_order = None;
             self.save();
         }
+    }
+
+    /// 按 `ids` 的先后重新排列这几条，它们应当都做完了，或都没做完。
+    /// 只是把它们原有的位置互换，不影响其他任务。
+    pub fn arrange(&mut self, ids: &[u64]) {
+        let find = |id: &u64| self.data.tasks.iter().find(|task| task.id == *id);
+        let before: Vec<&Task> = ids.iter().filter_map(find).collect();
+        if before.len() != ids.len() {
+            return;
+        }
+        if before.iter().all(|task| task.is_done()) {
+            let mut places: Vec<_> = before.iter().map(|task| task.done_place()).collect();
+            places.sort();
+            for (id, place) in ids.iter().zip(places) {
+                if let Some(task) = self.task_mut(*id) {
+                    task.done_order = place;
+                }
+            }
+        } else {
+            let mut places: Vec<_> = before.iter().map(|task| task.place()).collect();
+            places.sort();
+            for (id, place) in ids.iter().zip(places) {
+                if let Some(task) = self.task_mut(*id) {
+                    task.order = Some(place);
+                }
+            }
+        }
+        self.save();
     }
 
     /// 删除并返回这条任务，界面还要用它播放淡出。
@@ -301,6 +348,36 @@ mod tests {
 
     fn titles(store: &Store) -> Vec<&str> {
         store.tasks_on(DAY).map(|t| t.title.as_str()).collect()
+    }
+
+    #[test]
+    fn arranging_survives_reopening_and_undoing() {
+        let dir = Dir::new("arrange");
+        let mut store = dir.open();
+        let ids: Vec<u64> = ["一", "二", "三", "四"]
+            .map(|title| store.add(DAY, title).unwrap())
+            .to_vec();
+        let [a, b, c, d] = ids[..] else { panic!() };
+        let sorted = |store: &Store| {
+            let mut tasks: Vec<&Task> = store.tasks_on(DAY).collect();
+            tasks.sort_by_key(|task| (task.done_place(), task.place()));
+            tasks.iter().map(|task| task.id).collect::<Vec<_>>()
+        };
+        store.arrange(&[d, a, b, c]);
+        assert_eq!(sorted(&store), [d, a, b, c]);
+        assert_eq!(sorted(&dir.open()), [d, a, b, c]);
+        // 做完的另排；撤销后回到原来的位置；新增的仍在最后。
+        store.set_done(a, true);
+        store.set_done(c, true);
+        assert_eq!(sorted(&store), [d, b, a, c]);
+        store.arrange(&[c, a]);
+        assert_eq!(sorted(&store), [d, b, c, a]);
+        assert_eq!(store.latest_done(DAY).unwrap().id, c, "撤销仍按完成时间");
+        store.set_done(a, false);
+        let e = store.add(DAY, "五").unwrap();
+        assert_eq!(sorted(&store), [d, a, b, e, c]);
+        store.set_done(a, true);
+        assert_eq!(sorted(&store), [d, b, e, c, a], "重新完成的排最后");
     }
 
     #[test]
