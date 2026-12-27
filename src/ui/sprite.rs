@@ -6,9 +6,51 @@
 //! 无论怎么转，图块的边都落在方框外面，不会被画出来。
 
 use gpui::{
-    App, Bounds, ContentMask, Hsla, Pixels, Point, ScaledPixels, SharedString,
+    App, Bounds, ContentMask, Hsla, PathBuilder, Pixels, Point, ScaledPixels, SharedString,
     TransformationMatrix, Window, point, px, size,
 };
+
+use super::layers::Pen;
+
+/// 山和 XHot 画在哪。
+pub enum Canvas<'a, 'b> {
+    /// 和界面的其他部分一起，由 GPUI 画。
+    Window(&'a mut Window, &'a App),
+    /// 盖在窗口上的系统图层，见 `layers`。
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Layers(&'a mut Pen<'b>),
+}
+
+impl Canvas<'_, '_> {
+    /// `place` 把以图中心为原点的坐标变到窗口里，单位都是逻辑像素。
+    pub fn sprite(&mut self, art: &Sprite, place: TransformationMatrix, color: Hsla) {
+        match self {
+            Self::Window(window, cx) => art.paint(place, color, window, cx),
+            Self::Layers(pen) => pen.sprite(art, place, color),
+        }
+    }
+
+    /// 依次连接 `points` 的折线。
+    pub fn line(&mut self, points: &[(f32, f32)], width: f32, color: Hsla) {
+        match self {
+            Self::Window(window, _) => {
+                let mut path = PathBuilder::stroke(px(width));
+                for (i, (x, y)) in points.iter().enumerate() {
+                    let at = point(px(*x), px(*y));
+                    if i == 0 {
+                        path.move_to(at);
+                    } else {
+                        path.line_to(at);
+                    }
+                }
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, color);
+                }
+            }
+            Self::Layers(pen) => pen.line(points, width, color),
+        }
+    }
+}
 
 pub struct Sprite<'a> {
     pub name: SharedString,
@@ -26,8 +68,7 @@ pub fn offset(x: f32, y: f32) -> Point<ScaledPixels> {
 }
 
 impl Sprite<'_> {
-    /// `place` 把以图中心为原点的坐标变到窗口里，单位都是逻辑像素。
-    pub fn paint(&self, place: TransformationMatrix, color: Hsla, window: &mut Window, cx: &App) {
+    fn paint(&self, place: TransformationMatrix, color: Hsla, window: &mut Window, cx: &App) {
         let dpr = window.scale_factor();
         // `paint_svg` 会把边长取整到像素，先自己取整，再用缩放补回来，大小才准。
         let side = (self.side * dpr).ceil();

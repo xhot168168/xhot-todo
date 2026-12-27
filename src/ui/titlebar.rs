@@ -1,4 +1,4 @@
-//! 标题栏：拖动窗口，右侧是语言、外观、主题色和置顶。
+//! 标题栏：拖动窗口，一侧是语言、外观、主题色和置顶。
 
 use gpui::{Context, FontWeight, MouseButton, Window, WindowControlArea, div, prelude::*, px};
 
@@ -9,6 +9,14 @@ use crate::store::Settings;
 use crate::theme::Appearance;
 
 pub const HEIGHT: f32 = 42.;
+/// 工具离窗口边多远。
+pub const EDGE: f32 = 10.;
+/// 雅黑没有半粗体，要 600 会得到 700 的粗体，太重。
+const LANGUAGE_WEIGHT: FontWeight = if cfg!(windows) {
+    FontWeight::MEDIUM
+} else {
+    FontWeight::SEMIBOLD
+};
 
 impl TodoApp {
     pub(super) fn render_titlebar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -21,57 +29,57 @@ impl TodoApp {
             }
         };
         let texts = self.texts();
+        let drag = div()
+            .id("drag")
+            .flex_1()
+            .h_full()
+            .window_control_area(WindowControlArea::Drag)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.dragging_window = true),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.dragging_window = false),
+            )
+            .on_mouse_move(cx.listener(|this, _, window, _| {
+                if std::mem::take(&mut this.dragging_window) {
+                    window.start_window_move();
+                }
+            }))
+            .on_click(|event, window, _| {
+                if event.click_count() == 2 {
+                    window.titlebar_double_click();
+                }
+            });
+        let tools = div()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .px(px(EDGE))
+            .child(self.render_language(cx))
+            .child(self.render_appearance(cx))
+            .child(self.render_palette_button(cx))
+            .child(
+                tool("pin", texts.pin, theme)
+                    // 图钉细长，图要大一些才和其他图标一样高。
+                    .child(icon(icons::PIN, 18.5, on(self.settings.pinned)))
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_pin(window, cx))),
+            );
         let bar = div()
             .id("titlebar")
             .h(px(HEIGHT))
             .flex_none()
             .flex()
-            .items_center()
-            .child(
-                div()
-                    .id("drag")
-                    .flex_1()
-                    .h_full()
-                    .window_control_area(WindowControlArea::Drag)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, _| this.dragging_window = true),
-                    )
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, _| this.dragging_window = false),
-                    )
-                    .on_mouse_move(cx.listener(|this, _, window, _| {
-                        if std::mem::take(&mut this.dragging_window) {
-                            window.start_window_move();
-                        }
-                    }))
-                    .on_click(|event, window, _| {
-                        if event.click_count() == 2 {
-                            window.titlebar_double_click();
-                        }
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .pr(px(10.))
-                    .child(self.render_language(cx))
-                    .child(self.render_appearance(cx))
-                    .child(self.render_palette_button(cx))
-                    .child(
-                        tool("pin", texts.pin, theme)
-                            // 图钉细长，图要大一些才和其他图标一样高。
-                            .child(icon(icons::PIN, 18.5, on(self.settings.pinned)))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.toggle_pin(window, cx)),
-                            ),
-                    ),
-            );
+            .items_center();
+        // 工具放在系统按钮的对面：macOS 的按钮在左边，Windows 的在右边。
+        #[cfg(target_os = "macos")]
+        let bar = bar.child(drag).child(tools);
         #[cfg(not(target_os = "macos"))]
-        let bar = bar.children(self.window_controls());
+        let bar = bar
+            .child(tools)
+            .child(drag)
+            .children(self.window_controls());
         bar
     }
 
@@ -81,7 +89,7 @@ impl TodoApp {
         tool("language", self.texts().language, theme)
             .text_size(px(14.5))
             .line_height(px(18.))
-            .font_weight(FontWeight::SEMIBOLD)
+            .font_weight(LANGUAGE_WEIGHT)
             .text_color(theme.secondary)
             .child(self.lang.name())
             .on_click(cx.listener(|this, _, _, cx| {
@@ -124,13 +132,12 @@ impl TodoApp {
         }
     }
 
-    /// Windows 的最小化、最大化、关闭。点击由系统按区域处理。
+    /// Windows 的最小化、关闭。点击由系统按区域处理。
     #[cfg(not(target_os = "macos"))]
     fn window_controls(&self) -> Vec<gpui::AnyElement> {
         let theme = &self.theme;
         [
             ("minimize", icons::MINIMIZE, WindowControlArea::Min),
-            ("maximize", icons::MAXIMIZE, WindowControlArea::Max),
             ("close", icons::CLOSE, WindowControlArea::Close),
         ]
         .into_iter()

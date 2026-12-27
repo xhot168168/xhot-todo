@@ -5,9 +5,9 @@
 //! 每个关节都由弹簧追着目标走，时间表只负责给目标，所以动作衔接自然，
 //! 随时可以打断。
 
-use gpui::{App, Hsla, PathBuilder, TransformationMatrix, Window, point, px, radians, rgb, size};
+use gpui::{Hsla, TransformationMatrix, radians, rgb, size};
 
-use super::sprite::{Sprite, offset};
+use super::sprite::{Canvas, Sprite, offset};
 use crate::scene::Scene;
 use crate::theme::{Appearance, Theme};
 
@@ -591,19 +591,12 @@ impl Xhot {
     }
 
     /// 先画身子和四肢，手里的字夹在身子和头之间，不会挡住脸。
-    pub fn paint_body(&self, floor: f32, theme: &Theme, opacity: f32, window: &mut Window) {
-        self.paint_limbs(&self.bones(), floor, theme.text.opacity(opacity), window);
+    pub fn paint_body(&self, floor: f32, theme: &Theme, opacity: f32, canvas: &mut Canvas) {
+        self.paint_limbs(&self.bones(), floor, theme.text.opacity(opacity), canvas);
     }
 
     /// 脚底位于 `(x, floor - lift)` 时的头。
-    pub fn paint_head(
-        &self,
-        floor: f32,
-        theme: &Theme,
-        opacity: f32,
-        window: &mut Window,
-        cx: &App,
-    ) {
+    pub fn paint_head(&self, floor: f32, theme: &Theme, opacity: f32, canvas: &mut Canvas) {
         let dark = theme.appearance == Appearance::Dark;
         let (body, rim, eyes): (Hsla, Hsla, Hsla) = if dark {
             (theme.text, rgb(0x8E8E93).into(), theme.background)
@@ -635,7 +628,7 @@ impl Xhot {
                 side: art.0 * UNIT,
                 radius: art.1 * UNIT,
             };
-            art.paint(place, color.opacity(opacity), window, cx);
+            canvas.sprite(&art, place, color.opacity(opacity));
         };
         let whole = head.scale(size(narrow, 1.));
         layer("xhot/body", BODY_SVG, HEAD_ART, body, whole);
@@ -659,7 +652,7 @@ impl Xhot {
         }
     }
 
-    fn paint_limbs(&self, bones: &Bones, floor: f32, color: Hsla, window: &mut Window) {
+    fn paint_limbs(&self, bones: &Bones, floor: f32, color: Hsla, canvas: &mut Canvas) {
         let raised = self.raised();
         let swing = self.stride.sin() * 3.5 * self.gait;
         let mut lines = vec![vec![bones.neck, bones.hip]];
@@ -680,18 +673,11 @@ impl Xhot {
             lines.push(vec![shoulder, up(bent, 15.5, -1.), up(hand, 19., -12.)]);
         }
         for line in lines {
-            let mut path = PathBuilder::stroke(px(LIMB));
-            for (i, at) in line.into_iter().enumerate() {
-                let (x, y) = self.in_window(at, floor);
-                if i == 0 {
-                    path.move_to(point(px(x), px(y)));
-                } else {
-                    path.line_to(point(px(x), px(y)));
-                }
-            }
-            if let Ok(path) = path.build() {
-                window.paint_path(path, color);
-            }
+            let points: Vec<Spot> = line
+                .into_iter()
+                .map(|at| self.in_window(at, floor))
+                .collect();
+            canvas.line(&points, LIMB, color);
         }
     }
 }
@@ -783,10 +769,7 @@ mod tests {
     const FRAME: f32 = 1. / 60.;
 
     fn stage() -> (Scene, Xhot) {
-        let mut scene = Scene::new(380., 720., 3);
-        let job = scene.prepare(crate::i18n::Lang::Zh, 0);
-        let pile = job();
-        scene.arrive(pile);
+        let mut scene = Scene::settled(380., 720., 3, crate::i18n::Lang::Zh, 0);
         let mut xhot = Xhot::default();
         rest(&mut scene, &mut xhot);
         (scene, xhot)

@@ -24,6 +24,8 @@ fn main() {
         && let Err(TryLockError::WouldBlock) = lock.try_lock()
     {
         eprintln!("XHot Todo 已经在运行");
+        #[cfg(windows)]
+        ui::show_running();
         return;
     }
     let (store, backup) = Store::open(&dir);

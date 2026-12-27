@@ -33,8 +33,8 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 xhot168168"
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
-LangString RUNNING ${LANG_ENGLISH} "XHot Todo is running. Close it, then click Retry."
-LangString RUNNING ${LANG_SIMPCHINESE} "XHot Todo 正在运行，请先关闭它，再点“重试”。"
+LangString RUNNING ${LANG_ENGLISH} "XHot Todo is running. Right-click its tray icon and choose Quit, then click Retry."
+LangString RUNNING ${LANG_SIMPCHINESE} "XHot Todo 正在运行，请右键它的托盘图标选“退出”，再点“重试”。"
 
 ; 程序运行时文件删不掉，借此判断，免得只装了一半。
 !macro REMOVE_EXE

@@ -11,6 +11,7 @@ use gpui::{
 use jiff::civil::Date;
 
 use super::drag::Drag;
+use super::stage::OpenHint;
 use super::text_input::{InputEvent, TextInput};
 use super::title::{Layer, Title};
 use super::widgets::{Hint, icon, pressable, tool};
@@ -19,7 +20,7 @@ use crate::store::{MAX_TITLE, Task};
 use crate::theme::{Theme, blend};
 
 /// 标题只有一行时的行高。
-const ROW: f32 = 40.;
+pub const ROW: f32 = 40.;
 /// 列表底边往上这么高的一段逐渐淡出。滚到底时最后一行下面也留出这么多空，
 /// 不让它淡掉，也不被 XHot 头顶的撤销按钮挡住。
 pub const SPARE: f32 = 52.;
@@ -118,8 +119,10 @@ impl Places {
     }
 }
 
-fn hint(text: SharedString, theme: Theme, cx: &mut App) -> AnyView {
-    cx.new(|_| Hint { text, theme }).into()
+fn hint(text: SharedString, theme: Theme, open: &OpenHint, cx: &mut App) -> AnyView {
+    let hint = cx.new(|_| Hint { text, theme });
+    *open.borrow_mut() = Some(hint.downgrade());
+    hint.into()
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -669,7 +672,8 @@ impl TodoApp {
         let cut = rows.get(&task.id).is_some_and(|row| row.cut) && self.drag.is_none();
         let title = div().id("title").flex_1().min_w_0().pl(px(4.)).py(px(9.));
         let title = title.when(cut, |title| {
-            title.tooltip(move |_, cx| hint(full.clone(), theme, cx))
+            let open = self.stage.hint.clone();
+            title.tooltip(move |_, cx| hint(full.clone(), theme, &open, cx))
         });
         title.child(
             div()

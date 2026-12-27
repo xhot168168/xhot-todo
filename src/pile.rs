@@ -248,30 +248,6 @@ impl Pile {
         })
     }
 
-    /// 把另一座山的字搬过来，位置和速度不变。
-    pub fn absorb(&mut self, other: Self) {
-        for letter in &other.letters {
-            let (x, y, angle) = pose(&other.world, letter.body);
-            let body = &other.world.bodies[letter.body];
-            let velocity = body.linvel();
-            self.push(
-                NewLetter {
-                    glyph: letter.glyph,
-                    owner: letter.owner,
-                    center: (x, y),
-                    angle,
-                    size: letter.size,
-                    velocity: (velocity.x, velocity.y),
-                    spin: body.angvel(),
-                },
-                letter.falling,
-            );
-            if let Some(moved) = self.letters.back_mut() {
-                moved.age = letter.age;
-            }
-        }
-    }
-
     /// 鼠标移到了 `at`，像棍子一样拨开沿途的字。
     pub fn stir(&mut self, at: (f32, f32)) {
         if self.stick.target.is_none() {

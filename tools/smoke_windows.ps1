@@ -57,7 +57,18 @@ $again = Start-Process $Setup '/S' -Wait -PassThru
 Assert ($again.ExitCode -ne 0 -and (Test-Path $exe)) '程序运行时不覆盖安装'
 
 $app.CloseMainWindow() | Out-Null
-Assert ($app.WaitForExit(10000)) '关闭窗口后退出'
+Start-Sleep 3
+$app.Refresh()
+Assert (-not $app.HasExited -and $app.MainWindowHandle -eq 0) '关闭窗口后藏起来，程序仍在运行'
+Start-Process $exe
+Start-Sleep 3
+$app.Refresh()
+Assert (-not $app.HasExited -and $app.MainWindowHandle -ne 0) '再次打开时窗口回来'
+Save-Screen 'reopened.png'
+Assert (@(Get-Process xhot-todo).Count -eq 1) '没有多开一个'
+# 真正退出要从托盘菜单选，脚本里直接结束
+$app.Kill()
+$app.WaitForExit()
 Assert ((Get-Content $data -Raw -Encoding utf8) -match '写周报') '任务数据还在'
 
 Start-Process "$dir\uninstall.exe" '/S' -Wait

@@ -273,34 +273,29 @@ impl Scene {
         &self.shapes.glyphs[id]
     }
 
-    /// 准备开场的山：`done` 是历史上完成过的总字数。
-    ///
-    /// 返回的闭包负责算到静止，几百个字要算一会儿，放到后台线程执行，
-    /// 再把结果交给 [`Scene::arrive`]。
-    pub fn prepare(&mut self, lang: Lang, done: usize) -> impl FnOnce() -> Pile + Send + use<> {
-        let width = self.width;
-        let letters = self.heap(lang, done);
-        move || {
-            let mut pile = Pile::new(width);
-            for letter in letters {
-                pile.push(letter, false);
-            }
-            // 摆放时已接近堆好的样子，通常两三秒内静止。
-            for _ in 0..600 {
-                if pile.is_settled() {
-                    break;
-                }
-                pile.advance(1. / 60.);
-            }
-            pile
+    /// 直接得到一座已经静止的山，不播放倒下来的过程。
+    #[cfg(test)]
+    pub fn settled(width: f32, height: f32, seed: u64, lang: Lang, done: usize) -> Self {
+        let mut scene = Self::new(width, height, seed);
+        for letter in scene.heap(lang, done) {
+            scene.pile.push(letter, false);
         }
+        for _ in 0..600 {
+            if scene.pile.is_settled() {
+                break;
+            }
+            scene.pile.advance(1. / 60.);
+        }
+        scene
     }
 
-    /// 后台算好的山就位。等待期间可能已经有字掉下来，一并搬过去。
-    pub fn arrive(&mut self, mut pile: Pile) {
-        pile.set_width(self.width);
-        let early = std::mem::replace(&mut self.pile, pile);
-        self.pile.absorb(early);
+    /// 从窗口顶上倒下一座山：`done` 是历史上完成过的总字数。
+    pub fn pour_in(&mut self, lang: Lang, done: usize) {
+        self.pouring = self
+            .heap(lang, done)
+            .into_iter()
+            .map(|letter| letter.glyph)
+            .collect();
     }
 
     fn heap(&mut self, lang: Lang, done: usize) -> Vec<NewLetter> {
@@ -494,11 +489,7 @@ impl Scene {
         while let Some(placed) = self.pile.pop_oldest() {
             self.fade(placed);
         }
-        self.pouring = self
-            .heap(lang, done)
-            .into_iter()
-            .map(|letter| letter.glyph)
-            .collect();
+        self.pour_in(lang, done);
     }
 
     fn fade(&mut self, placed: Placed) {
@@ -862,6 +853,11 @@ impl Scene {
             || self.is_too_high()
     }
 
+    /// 列表里没有字在动：没有正在掉落、归位或飞过去的，也没有正在划的删除线。
+    pub fn is_list_still(&self) -> bool {
+        self.shows.is_empty() && self.strikes.is_empty() && self.lifts.is_empty()
+    }
+
     /// 是否有字正在归位。
     pub fn is_returning(&self) -> bool {
         self.shows.keys().any(|task| self.is_task_returning(*task))
@@ -1086,11 +1082,7 @@ mod tests {
     const FRAME: f32 = 1. / 60.;
 
     fn scene(lang: Lang, done: usize) -> Scene {
-        let mut scene = Scene::new(W, H, 42);
-        let job = scene.prepare(lang, done);
-        let pile = job();
-        scene.arrive(pile);
-        scene
+        Scene::settled(W, H, 42, lang, done)
     }
 
     fn rows(task: u64, title: &str) -> HashMap<u64, Row> {
@@ -1407,6 +1399,21 @@ mod tests {
         assert!((new - height).abs() < 45., "从 {height} 变成 {new}");
         for placed in scene.pile.letters() {
             assert!(scene.glyph(placed.glyph).ch.is_ascii_alphabetic());
+        }
+    }
+
+    #[test]
+    fn opening_pours_the_whole_pile_from_above() {
+        for lang in Lang::ALL {
+            let mut scene = Scene::new(W, H, 42);
+            scene.pour_in(lang, 0);
+            assert_eq!(scene.letter_count(), 0, "开场时地上还没有字");
+            scene.advance(FRAME, &HashMap::new());
+            assert!(scene.pile_sprites().all(|sprite| sprite.center.1 < 40.));
+            let time = play(&mut scene, &HashMap::new());
+            assert!(time < 12., "用了 {time} 秒");
+            let height = scene.peak().1;
+            assert!((70. ..150.).contains(&height), "山高 {height}");
         }
     }
 

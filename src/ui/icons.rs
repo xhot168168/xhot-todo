@@ -24,8 +24,6 @@ pub const UNDO: &str =
     icon!(r#"<path d="M8.5 4.5 4.5 8.5l4 4M4.5 8.5H14a5.5 5.5 0 0 1 0 11H8.5"/>"#);
 #[cfg(not(target_os = "macos"))]
 pub const MINIMIZE: &str = icon!(r#"<path d="M5.5 12h13"/>"#);
-#[cfg(not(target_os = "macos"))]
-pub const MAXIMIZE: &str = icon!(r#"<rect x="6" y="6" width="12" height="12" rx="1"/>"#);
 
 macro_rules! empty {
     ($body:literal) => {

@@ -93,7 +93,14 @@ impl TodoApp {
         let row = div()
             .id("palette")
             .absolute()
-            .right(px(10.))
+            // 和标题栏里的墨滴在同一侧。
+            .map(|row| {
+                if cfg!(target_os = "macos") {
+                    row.right(px(titlebar::EDGE))
+                } else {
+                    row.left(px(titlebar::EDGE))
+                }
+            })
             .p(px(7.))
             .flex()
             .gap(px(4.))

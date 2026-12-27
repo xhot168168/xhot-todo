@@ -11,8 +11,12 @@ macro_rules! shortcut {
     };
 }
 
+mod background;
 mod drag;
 mod icons;
+#[cfg_attr(not(target_os = "macos"), path = "layers/none.rs")]
+mod layers;
+mod limits;
 mod palette;
 mod pin;
 mod ripple;
@@ -29,6 +33,9 @@ mod week_strip;
 mod widgets;
 mod xhot;
 
+#[cfg(windows)]
+pub use background::show_running;
+
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -39,6 +46,7 @@ use gpui::{
 };
 use jiff::civil::Date;
 
+use self::limits::MAX_SIZE;
 use self::sun_moon::SunMoon;
 use crate::i18n::{Lang, Texts};
 use crate::store::{Frame, Settings, Store, Task};
@@ -60,14 +68,14 @@ const FRAME_DELAY: Duration = Duration::from_millis(400);
 const THEME_SHIFT: f32 = 0.22;
 const DAY_CHECK: Duration = Duration::from_secs(20);
 
-actions!(xhot_todo, [Quit, Hide, Dismiss]);
+actions!(xhot_todo, [Quit, Hide, Close, Dismiss]);
 
 /// 打开主窗口。`backup` 是损坏的旧数据被挪到的位置。
 pub fn open(store: Store, backup: Option<PathBuf>, cx: &mut App) {
     text_input::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new(shortcut!("q"), Quit, None),
-        KeyBinding::new(shortcut!("w"), Quit, None),
+        KeyBinding::new(shortcut!("w"), Close, Some("TodoApp")),
         KeyBinding::new("escape", Dismiss, Some("TodoApp")),
     ]);
     #[cfg(target_os = "macos")]
@@ -113,8 +121,8 @@ fn initial_bounds(store: &Store, cx: &App) -> (Bounds<Pixels>, Option<gpui::Disp
         let bounds = Bounds::new(
             point(px(frame.x), px(frame.y)),
             size(
-                px(frame.width.max(MIN_SIZE.0)),
-                px(frame.height.max(MIN_SIZE.1)),
+                px(frame.width.clamp(MIN_SIZE.0, MAX_SIZE.0)),
+                px(frame.height.clamp(MIN_SIZE.1, MAX_SIZE.1)),
             ),
         );
         // 标题栏中点看得见，窗口就拖得回来。
@@ -153,6 +161,7 @@ pub struct TodoApp {
     backup: Option<PathBuf>,
     /// 按住了标题栏，移动时开始拖窗口。
     dragging_window: bool,
+    tray: Option<background::Tray>,
     focus: FocusHandle,
     list: ScrollHandle,
     pending_frame: Option<gpui::Task<()>>,
@@ -188,6 +197,7 @@ impl TodoApp {
             palette: false,
             backup,
             dragging_window: false,
+            tray: None,
             focus: cx.focus_handle(),
             list: ScrollHandle::new(),
             pending_frame: None,
@@ -200,6 +210,9 @@ impl TodoApp {
             this.settings.pinned = false;
         }
         set_menus(this.lang, cx);
+        hide_zoom_button(window);
+        limits::apply(window);
+        this.tray = background::Tray::new(window, this.lang);
 
         cx.observe_window_appearance(window, |this, window, cx| {
             this.system = system_appearance(window);
@@ -213,15 +226,12 @@ impl TodoApp {
             }));
         })
         .detach();
-        // 两条退出路径都要留住还没回车的文字和窗口位置。
+        // 关窗口和退出都要留住还没回车的文字和窗口位置。
         window.on_window_should_close(cx, {
             let this = cx.weak_entity();
             move |window, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    this.save_frame(window, cx);
-                    this.save_editor(cx);
-                });
-                true
+                let _ = this.update(cx, |this, cx| this.save_all(window, cx));
+                background::on_close(window, cx)
             }
         });
         cx.on_app_quit(|this, cx| {
@@ -277,6 +287,9 @@ impl TodoApp {
             let done = self.done_letters();
             self.stage.scene.change_language(lang, done);
             set_menus(lang, cx);
+            if let Some(tray) = &self.tray {
+                tray.set_lang(lang);
+            }
         }
         self.settings = settings;
         self.store.set_settings(settings);
@@ -310,6 +323,11 @@ impl TodoApp {
             self.list.set_offset(point(px(0.), px(0.)));
             cx.notify();
         }
+    }
+
+    fn save_all(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.save_frame(window, cx);
+        self.save_editor(cx);
     }
 
     fn save_frame(&mut self, window: &Window, cx: &App) {
@@ -358,9 +376,15 @@ impl Render for TodoApp {
                 this.close_palette(cx);
                 this.drop_row(false, cx);
             }))
-            .capture_key_down(cx.listener(|this, _, _, cx| this.touch(cx)))
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.touch(cx)))
-            .on_scroll(cx.listener(|this, _, _, cx| this.touch(cx)))
+            .on_action(cx.listener(|this, _: &Close, window, cx| {
+                this.save_all(window, cx);
+                if background::on_close(window, cx) {
+                    window.remove_window();
+                }
+            }))
+            .capture_key_down(cx.listener(|this, _, window, cx| this.touch(window, cx)))
+            .capture_any_mouse_down(cx.listener(|this, _, window, cx| this.touch(window, cx)))
+            .on_scroll(cx.listener(|this, _, window, cx| this.touch(window, cx)))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .child(self.render_titlebar(cx))
@@ -382,6 +406,18 @@ impl Render for TodoApp {
             .children(self.render_palette(cx))
             .children(self.render_drag(cx))
     }
+}
+
+/// 去掉 macOS 左上角的绿色按钮；Windows 的按钮是自己画的，本来就不画它。
+fn hide_zoom_button(window: &Window) {
+    #[cfg(target_os = "macos")]
+    if let Some(window) = pin::native(window)
+        && let Some(button) = window.standardWindowButton(objc2_app_kit::NSWindowButton::ZoomButton)
+    {
+        button.setHidden(true);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
 }
 
 fn system_appearance(window: &Window) -> Appearance {

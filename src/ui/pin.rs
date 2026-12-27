@@ -9,15 +9,29 @@ pub fn set(window: &Window, pinned: bool) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn apply(handle: RawWindowHandle, pinned: bool) -> bool {
-    use objc2_app_kit::{NSFloatingWindowLevel, NSNormalWindowLevel, NSView};
+type Native = objc2::rc::Retained<objc2_app_kit::NSWindow>;
 
+/// 系统的窗口对象。
+#[cfg(target_os = "macos")]
+pub fn native(window: &Window) -> Option<Native> {
+    from_handle(HasWindowHandle::window_handle(window).ok()?.as_raw())
+}
+
+#[cfg(target_os = "macos")]
+fn from_handle(handle: RawWindowHandle) -> Option<Native> {
     let RawWindowHandle::AppKit(handle) = handle else {
-        return false;
+        return None;
     };
     // SAFETY: 句柄来自仍打开着的窗口，GPUI 只在主线程调用界面代码。
-    let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
-    let Some(window) = view.window() else {
+    let view = unsafe { handle.ns_view.cast::<objc2_app_kit::NSView>().as_ref() };
+    view.window()
+}
+
+#[cfg(target_os = "macos")]
+fn apply(handle: RawWindowHandle, pinned: bool) -> bool {
+    use objc2_app_kit::{NSFloatingWindowLevel, NSNormalWindowLevel};
+
+    let Some(window) = from_handle(handle) else {
         return false;
     };
     window.setLevel(if pinned {

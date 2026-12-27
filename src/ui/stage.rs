@@ -1,26 +1,26 @@
 //! 舞台：把文字山、飞行中的字、XHot 和撤销按钮画在列表之上，并按帧推进。
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Context, EntityId, Hsla, MouseDownEvent, MouseMoveEvent, PathBuilder, Pixels,
-    SharedString, Size, TransformationMatrix, Window, canvas, div, point, prelude::*, px, radians,
-    size,
+    App, Context, Hsla, MouseDownEvent, MouseMoveEvent, Pixels, SharedString, Size,
+    TransformationMatrix, WeakEntity, Window, canvas, div, prelude::*, px, radians, size,
 };
 use jiff::civil::Date;
 
-use super::sprite::{Sprite as Art, offset};
-use super::task_list::NEW_ROW;
+use super::layers::Layers;
+use super::sprite::{Canvas, Sprite as Art, offset};
+use super::task_list::{NEW_ROW, ROW, SPARE};
 use super::title::Rows;
-use super::widgets::{icon, pressable_on};
+use super::widgets::{Hint, icon, pressable_on};
 use super::xhot::{self, Xhot};
 use super::{TodoApp, icons};
 use crate::scene::{PILE_SIZE, Scene, Sprite, falling_count};
-use crate::theme::blend;
+use crate::theme::{Theme, blend};
 
 /// 撤销按钮出现后停留多久。
 const UNDO_STAY: Duration = Duration::from_secs(5);
@@ -31,6 +31,8 @@ const UNDO_FADE: f32 = 0.18;
 const APPEAR: f32 = 0.3;
 /// 多久没有操作，XHot 开始闲时动作。
 const IDLE: Duration = Duration::from_millis(2500);
+/// 开场时列表底部先让出多高，山堆好后再按实际调整。
+const FIRST_RESERVE: f32 = 110. + xhot::HEIGHT;
 /// 隔多久眨眼、扭头张望一次。中间完全不重绘，省电。
 const LOOK_EVERY: Duration = Duration::from_secs(10);
 /// 隔多久走动捡字、撒花一次。
@@ -43,16 +45,22 @@ const RING: f32 = 0.45;
 /// 鼠标离 XHot 多近时，拨动文字会让它摇晃。
 const SHAKE_REACH: f32 = 110.;
 
-/// 到 `due` 之后的第一次屏幕刷新时重绘 `view`，始终对齐刷新，不会忽快忽慢。
-fn redraw_at(due: Instant, turn: (Rc<Cell<u64>>, u64), view: EntityId, window: &Window) {
+/// 山和 XHot 画在图层里时，列表底部的留白差到多少才重新排版。排版要动用 GPU。
+const LOOSE_RESERVE: f32 = 24.;
+
+/// 此刻显示着的全文提示。
+pub type OpenHint = Rc<RefCell<Option<WeakEntity<Hint>>>>;
+
+/// 到 `due` 之后的第一次屏幕刷新时推进 `app`，始终对齐刷新，不会忽快忽慢。
+fn step_at(due: Instant, turn: (Rc<Cell<u64>>, u64), app: WeakEntity<TodoApp>, window: &Window) {
     window.on_next_frame(move |window, cx| {
         if turn.0.get() != turn.1 {
             return;
         }
         if Instant::now() >= due {
-            cx.notify(view);
+            let _ = app.update(cx, |app, cx| app.step(window, cx));
         } else {
-            redraw_at(due, turn, view, window);
+            step_at(due, turn, app, window);
         }
     });
 }
@@ -70,10 +78,17 @@ pub struct Stage {
     names: HashMap<usize, SharedString>,
     rings: HashMap<Date, RingShift>,
     last_frame: Option<Instant>,
-    /// 开场的山淡入的程度；算好之前是 `None`。
-    appeared: Option<f32>,
+    /// XHot 淡入的程度。
+    appeared: f32,
     /// 底部给山和 XHot 留出的高度。
-    reserve: Option<f32>,
+    reserve: f32,
+    /// 正在调整 `reserve`。
+    fitting: bool,
+    /// 建不出来或用不着时是 `None`，山和 XHot 就一直画在窗口里。
+    layers: Option<Layers>,
+    /// 山和 XHot 此刻画在图层里。
+    layered: bool,
+    pub hint: OpenHint,
     undo_until: Option<Instant>,
     undo_opacity: f32,
     hovering: bool,
@@ -99,8 +114,12 @@ impl Stage {
             names: HashMap::new(),
             rings: HashMap::new(),
             last_frame: None,
-            appeared: None,
-            reserve: None,
+            appeared: 0.,
+            reserve: FIRST_RESERVE,
+            fitting: false,
+            layers: None,
+            layered: false,
+            hint: Rc::default(),
             undo_until: None,
             undo_opacity: 0.,
             hovering: false,
@@ -122,7 +141,7 @@ impl Stage {
 
     /// 列表底部要让出多高。
     pub fn reserve(&self) -> f32 {
-        self.reserve.unwrap_or(110. + xhot::HEIGHT)
+        self.reserve
     }
 
     /// 推进到现在。返回是否还要继续重绘。
@@ -137,34 +156,28 @@ impl Stage {
         self.scene.advance(dt, &self.rows.borrow());
 
         let mut active = self.scene.is_active();
-        if let Some(appeared) = &mut self.appeared {
-            *appeared = (*appeared + dt / APPEAR).min(1.);
-            active |= *appeared < 1.;
-            let (performing, working) = (self.xhot.is_performing(), self.xhot.is_working());
-            self.xhot.update(dt, width, &mut self.scene);
-            if performing && !self.xhot.is_performing() {
-                self.looked = Some(now);
-                if working {
-                    self.worked = Some(now);
-                }
-            }
-            active |= self.xhot.is_active();
-            if self.may_perform() {
-                let rested = |at: Instant| at.elapsed() > WORK_EVERY;
-                self.xhot.perform(self.worked.is_none_or(rested));
-                active = true;
-            }
-
-            let goal = self.scene.peak().1 + xhot::HEIGHT + 6.;
-            let reserve = self.reserve.get_or_insert(goal);
-            // 山静止后再调整列表高度，掉字时列表不跟着抖。
-            if !self.scene.is_active() && (goal - *reserve).abs() > 0.5 {
-                *reserve += (goal - *reserve) * (dt * 9.).min(1.);
-                active = true;
+        self.appeared = (self.appeared + dt / APPEAR).min(1.);
+        active |= self.appeared < 1.;
+        let (performing, working) = (self.xhot.is_performing(), self.xhot.is_working());
+        self.xhot.update(dt, width, &mut self.scene);
+        if performing && !self.xhot.is_performing() {
+            self.looked = Some(now);
+            if working {
+                self.worked = Some(now);
             }
         }
+        active |= self.xhot.is_active();
+        if self.may_perform() {
+            let rested = |at: Instant| at.elapsed() > WORK_EVERY;
+            self.xhot.perform(self.worked.is_none_or(rested));
+            active = true;
+        }
 
-        let wanted = can_undo && (self.hovering || self.undo_until.is_some_and(|at| now < at));
+        active |= self.fit_reserve(dt, height);
+
+        // 搅动时鼠标常常划过 XHot，等山停稳再给按钮。
+        let hovering = self.hovering && !(self.layered && self.scene.is_active());
+        let wanted = can_undo && (hovering || self.undo_until.is_some_and(|at| now < at));
         let goal = if wanted { 1. } else { 0. };
         self.undo_opacity += (goal - self.undo_opacity).clamp(-dt / UNDO_FADE, dt / UNDO_FADE);
         active |= self.undo_opacity != goal;
@@ -175,14 +188,65 @@ impl Stage {
         active
     }
 
+    /// 按山的高度调整列表底部的留白。返回是否还在调。
+    fn fit_reserve(&mut self, dt: f32, height: f32) -> bool {
+        // 山静止后再调，掉字时列表不跟着抖。
+        self.fitting &= !self.scene.is_active();
+        if self.scene.is_active() {
+            return false;
+        }
+        let goal = self.scene.peak().1 + xhot::HEIGHT + 6.;
+        let gap = goal - self.reserve;
+        if self.layered && !self.fitting {
+            // 捡走的字还会抛回来，演完再说。
+            if self.xhot.is_performing() {
+                return false;
+            }
+            // 任务没占到那里，留白多少都看不出来，记下就好，不必重新排版。
+            if self.is_clear_below(height - goal.max(self.reserve)) {
+                self.reserve = goal;
+                return false;
+            }
+        }
+        let loose = self.layered && !self.fitting;
+        let slack = if loose { LOOSE_RESERVE } else { 0.5 };
+        self.fitting = gap.abs() > slack;
+        if self.fitting {
+            self.reserve += gap * (dt * 9.).min(1.);
+        }
+        self.fitting
+    }
+
+    /// 任务都在 `y` 以上，连底部渐变的那一段也没碰到。
+    fn is_clear_below(&self, y: f32) -> bool {
+        let rows = self.rows.borrow();
+        let lines = rows.values().flat_map(|row| &row.lines);
+        let lowest = lines.map(|line| line.baseline).reduce(f32::max);
+        lowest.is_some_and(|baseline| baseline + SPARE + ROW < y)
+    }
+
     /// 用户歇手一会儿、一切都停下来以后，XHot 才开始闲时动作。
     fn may_perform(&self) -> bool {
-        self.appeared == Some(1.)
+        // 有图层可用时，等换进去再演。
+        (self.layered || self.layers.is_none())
+            && self.appeared == 1.
             && self.touched.elapsed() > IDLE
             && self.looked.is_none_or(|at| at.elapsed() > LOOK_EVERY)
             && self.undo_opacity == 0.
             && !self.scene.is_active()
             && !self.xhot.is_active()
+    }
+
+    /// 除了山和 XHot，舞台上没有别的在动，可以画进图层。
+    /// 开场时就在图层里，之后山和 XHot 怎么动都行；离开过再换回去，得等山停下，
+    /// 列表底部的留白才来得及调准。
+    fn fits_layers(&self) -> bool {
+        self.undo_opacity == 0.
+            && self.rings.is_empty()
+            && !self.fitting
+            && self.scene.is_list_still()
+            && !matches!(&*self.hint.borrow(), Some(hint) if hint.is_upgradable())
+            && (self.layered || self.appeared < 1. || !self.scene.is_active())
     }
 
     /// 用户有操作：打断闲时动作，重新计时。
@@ -195,9 +259,6 @@ impl Stage {
 
     /// XHot 把刚写定的字举过头顶，再送到 `row` 那一行。
     pub fn lift(&mut self, row: u64, letters: Vec<(usize, char)>, height: f32) {
-        if self.appeared.is_none() {
-            return;
-        }
         self.touch();
         let mut top = height - self.xhot.lift() - xhot::HEIGHT - 12.;
         if self.undo_opacity > 0. {
@@ -221,11 +282,12 @@ impl Stage {
     fn is_over_xhot(&self, at: (f32, f32), height: f32) -> bool {
         let top = self.undo_center(height).1 - UNDO_SIDE / 2.;
         let foot = height - self.xhot.lift();
-        self.appeared.is_some() && (at.0 - self.xhot.x()).abs() < 20. && (top..foot).contains(&at.1)
+        (at.0 - self.xhot.x()).abs() < 20. && (top..foot).contains(&at.1)
     }
 
-    fn shapes(&mut self, sprites: impl Iterator<Item = Sprite>, opacity: f32) -> Vec<Shape> {
+    fn shapes(&mut self, sprites: Vec<Sprite>) -> Vec<Shape> {
         sprites
+            .into_iter()
             .map(|sprite| {
                 let glyph = self.scene.glyph(sprite.glyph);
                 let name = self
@@ -241,7 +303,7 @@ impl Stage {
                     center: sprite.center,
                     angle: sprite.angle,
                     scale: sprite.size / PILE_SIZE,
-                    opacity: sprite.opacity * opacity,
+                    opacity: sprite.opacity,
                 }
             })
             .collect()
@@ -269,19 +331,19 @@ struct Shape {
 
 impl Shape {
     /// 描一圈底色再画，叠在一起也分得清每个字。
-    fn paint_outlined(&self, color: Hsla, edge: Hsla, window: &mut Window, cx: &App) {
+    fn paint_outlined(&self, color: Hsla, edge: Hsla, canvas: &mut Canvas) {
         for (dx, dy) in [(-1., -1.), (1., -1.), (-1., 1.), (1., 1.)] {
             let center = (self.center.0 + dx, self.center.1 + dy);
-            self.paint_at(center, edge, window, cx);
+            self.paint_at(center, edge, canvas);
         }
-        self.paint(color, window, cx);
+        self.paint(color, canvas);
     }
 
-    fn paint(&self, color: Hsla, window: &mut Window, cx: &App) {
-        self.paint_at(self.center, color, window, cx);
+    fn paint(&self, color: Hsla, canvas: &mut Canvas) {
+        self.paint_at(self.center, color, canvas);
     }
 
-    fn paint_at(&self, center: (f32, f32), color: Hsla, window: &mut Window, cx: &App) {
+    fn paint_at(&self, center: (f32, f32), color: Hsla, canvas: &mut Canvas) {
         let place = TransformationMatrix::unit()
             .translate(offset(center.0, center.1))
             .rotate(radians(self.angle))
@@ -292,31 +354,46 @@ impl Shape {
             side: self.side,
             radius: self.radius,
         };
-        art.paint(place, color.opacity(self.opacity), window, cx);
+        canvas.sprite(&art, place, color.opacity(self.opacity));
+    }
+}
+
+/// 这一刻的山和 XHot。拷一份出来，画的时候不必借用整个窗口状态。
+struct Picture {
+    pile: Vec<Shape>,
+    carried: Vec<Shape>,
+    xhot: Xhot,
+    opacity: f32,
+    theme: Theme,
+}
+
+impl Picture {
+    fn paint(&self, floor: f32, canvas: &mut Canvas) {
+        let theme = &self.theme;
+        for shape in &self.pile {
+            shape.paint(theme.text, canvas);
+        }
+        self.xhot.paint_body(floor, theme, self.opacity, canvas);
+        for shape in &self.carried {
+            shape.paint_outlined(theme.text, theme.background, canvas);
+        }
+        self.xhot.paint_head(floor, theme, self.opacity, canvas);
     }
 }
 
 impl TodoApp {
-    /// 在后台算好开场的山，之后等着开始闲时动作。
+    /// 开场：山从顶上倒下来，之后等着开始闲时动作。
     pub(super) fn start_stage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let job = self.stage.scene.prepare(self.lang, self.done_letters());
-        let pile = cx.background_executor().spawn(async move { job() });
+        let done = self.done_letters();
+        self.stage.scene.pour_in(self.lang, done);
+        self.stage.layers = Layers::attach(window);
         cx.spawn_in(window, async move |this, cx| {
-            let pile = pile.await;
-            let ready = this.update(cx, |this, cx| {
-                this.stage.scene.arrive(pile);
-                this.stage.appeared = Some(0.);
-                cx.notify();
-            });
-            if ready.is_err() {
-                return;
-            }
             // 开演后由逐帧重绘接着推进，这里只负责在静止时叫醒它。
             loop {
                 cx.background_executor().timer(IDLE_CHECK).await;
-                let checked = this.update(cx, |this, cx| {
+                let checked = this.update_in(cx, |this, window, cx| {
                     if this.stage.may_perform() {
-                        cx.notify();
+                        this.wake(window, cx);
                     }
                 });
                 if checked.is_err() {
@@ -360,31 +437,126 @@ impl TodoApp {
         Some((self.stage.ring_share(date, progress), color))
     }
 
-    pub(super) fn tick_stage(&mut self, window: &Window, cx: &Context<Self>) {
+    /// 推进舞台。返回是否还要继续。
+    fn advance_stage(&mut self, window: &Window) -> bool {
         let can_undo = !self.is_past() && self.store.latest_done(self.selected).is_some();
+        // 换一个编号，之前约好的推进随之作废，免得几条约定叠在一起越画越勤。
+        self.stage.turn.set(self.stage.turn.get() + 1);
+        self.stage.tick(window.viewport_size(), can_undo)
+    }
+
+    /// 每次重绘整个界面时调用。
+    pub(super) fn tick_stage(&mut self, window: &Window, cx: &Context<Self>) {
         self.place_editor(cx);
-        let active = self.stage.tick(window.viewport_size(), can_undo);
+        let active = self.advance_stage(window);
         // 删除线划完的那一刻起，各行开始换位置。
         let dragging = self.tick_drag();
         let sliding = self.tick_places() || dragging;
-        let shifting = self.tick_theme() || sliding;
-        // 换一个编号，之前约好的重绘随之作废，免得几条约定叠在一起越画越勤。
-        let turn = self.stage.turn.get() + 1;
-        self.stage.turn.set(turn);
-        if !active && !shifting {
+        let fading = self.tick_theme();
+        if !fading && self.fits_layers() {
+            self.show_layers(window, cx);
+        } else {
+            self.leave_layers(window, cx);
+        }
+        if fading || sliding {
+            window.request_animation_frame();
+        } else if active {
+            self.keep_going(window, cx);
+        }
+    }
+
+    /// 山和 XHot 画在图层里时，只推进它们，不重绘界面。
+    fn step(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !self.stage.layered {
+            cx.notify();
             return;
         }
-        if shifting || !self.stage.xhot.is_performing() {
+        let active = self.advance_stage(window);
+        if !self.fits_layers() {
+            cx.notify();
+            return;
+        }
+        self.show_layers(window, cx);
+        if active {
+            self.keep_going(window, cx);
+        }
+    }
+
+    /// 约好下一次推进。
+    fn keep_going(&self, window: &Window, cx: &Context<Self>) {
+        let performing = self.stage.xhot.is_performing();
+        if !performing && !self.stage.layered {
             window.request_animation_frame();
             return;
         }
         // 闲时动作会一直循环，画得省一些。窗口不在前台时，GPUI 自己会再降到 30 帧。
-        redraw_at(
-            Instant::now() + IDLE_FRAME,
-            (self.stage.turn.clone(), turn),
-            cx.entity_id(),
-            window,
-        );
+        let rest = if performing {
+            IDLE_FRAME
+        } else {
+            Duration::ZERO
+        };
+        let turn = (self.stage.turn.clone(), self.stage.turn.get());
+        step_at(Instant::now() + rest, turn, cx.weak_entity(), window);
+    }
+
+    /// 山或 XHot 要动起来了。
+    fn wake(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.stage.layered {
+            let turn = self.stage.turn.get() + 1;
+            self.stage.turn.set(turn);
+            let turn = (self.stage.turn.clone(), turn);
+            step_at(Instant::now(), turn, cx.weak_entity(), window);
+        } else {
+            cx.notify();
+        }
+    }
+
+    /// 弹层和拖着的行要盖在山上面，这时只能画在窗口里。
+    fn fits_layers(&self) -> bool {
+        self.stage.layers.is_some()
+            && !self.palette
+            && self.drag.is_none()
+            && self.stage.fits_layers()
+    }
+
+    fn show_layers(&mut self, window: &Window, cx: &App) {
+        let picture = self.picture();
+        let floor = f32::from(window.viewport_size().height);
+        if let Some(layers) = &mut self.stage.layers {
+            layers.show(window, cx, |canvas| picture.paint(floor, canvas));
+            self.stage.layered = true;
+        }
+    }
+
+    /// 改回画在窗口里。图层晚两帧再藏，等窗口里的先显示出来，中间不会闪。
+    fn leave_layers(&mut self, window: &Window, cx: &Context<Self>) {
+        if !std::mem::take(&mut self.stage.layered) {
+            return;
+        }
+        let this = cx.weak_entity();
+        window.on_next_frame(move |window, _| {
+            window.on_next_frame(move |_, cx| {
+                let _ = this.update(cx, |this, _| {
+                    if !this.stage.layered
+                        && let Some(layers) = &mut this.stage.layers
+                    {
+                        layers.hide();
+                    }
+                });
+            });
+        });
+    }
+
+    fn picture(&mut self) -> Picture {
+        let pile: Vec<Sprite> = self.stage.scene.pile_sprites().collect();
+        let carried: Vec<Sprite> = self.stage.scene.carried_sprites().collect();
+        Picture {
+            pile: self.stage.shapes(pile),
+            carried: self.stage.shapes(carried),
+            xhot: self.stage.xhot.clone(),
+            opacity: self.stage.appeared,
+            theme: self.theme,
+        }
     }
 
     /// 输入框里的字排在哪，也告诉舞台，举起的字好飞过去。
@@ -424,9 +596,9 @@ impl TodoApp {
     }
 
     /// 任何操作都会打断闲时动作。
-    pub(super) fn touch(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn touch(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.stage.xhot.is_performing() {
-            cx.notify();
+            self.wake(window, cx);
         }
         self.stage.touch();
     }
@@ -441,7 +613,7 @@ impl TodoApp {
         let height = f32::from(window.viewport_size().height);
         let before = std::mem::replace(&mut self.stage.mouse, at);
         if at != before {
-            self.touch(cx);
+            self.touch(window, cx);
         }
         if self.palette || self.drag.as_ref().is_some_and(|drag| drag.lifted) {
             self.stage.scene.stop_stirring();
@@ -450,7 +622,7 @@ impl TodoApp {
         let hovering = self.stage.is_over_xhot(at, height);
         if hovering != self.stage.hovering {
             self.stage.hovering = hovering;
-            cx.notify();
+            self.wake(window, cx);
         }
         // 去点头顶的按钮时不该顺手把山搅乱。
         if hovering {
@@ -462,7 +634,7 @@ impl TodoApp {
                 let near = 1. - distance / SHAKE_REACH;
                 self.stage.xhot.shake((at.0 - before.0) * 0.12 * near);
             }
-            cx.notify();
+            self.wake(window, cx);
         }
     }
 
@@ -478,46 +650,29 @@ impl TodoApp {
             let away = self.stage.xhot.x() - at.0;
             let near = 1. - (away.abs() / SHAKE_REACH).min(1.);
             self.stage.xhot.shake(away.signum() * 3.5 * near);
-            cx.notify();
+            self.wake(window, cx);
         }
     }
 
     /// 盖在列表之上、弹层之下的一层。
     pub(super) fn render_stage(&mut self) -> impl IntoElement + use<> {
-        let theme = self.theme;
-        let opacity = self.stage.appeared.unwrap_or(0.);
-        let pile: Vec<Sprite> = self.stage.scene.pile_sprites().collect();
+        let text = self.theme.text;
         let (flying, threads) = self.stage.scene.flying(&self.stage.rows.borrow());
-        let pile = self.stage.shapes(pile.into_iter(), opacity);
-        let flying = self.stage.shapes(flying.into_iter(), 1.);
-        let carried: Vec<Sprite> = self.stage.scene.carried_sprites().collect();
-        let carried = self.stage.shapes(carried.into_iter(), 1.);
-        // 画的时候才用得到的姿势，拷一份进去，不必借用整个窗口状态。
-        let xhot = self.stage.appeared.map(|_| self.stage.xhot.clone());
+        let flying = self.stage.shapes(flying);
+        let picture = (!self.stage.layered).then(|| self.picture());
         canvas(
             |_, _, _| {},
             move |bounds, (), window, cx| {
-                let floor = f32::from(bounds.bottom());
-                for shape in &pile {
-                    shape.paint(theme.text, window, cx);
-                }
-                if let Some(xhot) = &xhot {
-                    xhot.paint_body(floor, &theme, opacity, window);
-                    for shape in &carried {
-                        shape.paint_outlined(theme.text, theme.background, window, cx);
-                    }
-                    xhot.paint_head(floor, &theme, opacity, window, cx);
+                let mut canvas = Canvas::Window(window, cx);
+                if let Some(picture) = &picture {
+                    picture.paint(bounds.bottom().into(), &mut canvas);
                 }
                 for thread in &threads {
-                    let mut line = PathBuilder::stroke(px(1.));
-                    line.move_to(point(px(thread.from.0), px(thread.from.1)));
-                    line.line_to(point(px(thread.to.0), px(thread.to.1)));
-                    if let Ok(line) = line.build() {
-                        window.paint_path(line, theme.text.opacity(0.3 * thread.opacity));
-                    }
+                    let color = text.opacity(0.3 * thread.opacity);
+                    canvas.line(&[thread.from, thread.to], 1., color);
                 }
                 for shape in &flying {
-                    shape.paint(theme.text, window, cx);
+                    shape.paint(text, &mut canvas);
                 }
             },
         )
@@ -532,7 +687,7 @@ impl TodoApp {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
-        if self.stage.undo_opacity <= 0. || self.stage.appeared.is_none() {
+        if self.stage.undo_opacity <= 0. {
             return None;
         }
         let theme = &self.theme;
