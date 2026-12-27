@@ -27,7 +27,7 @@ Apple M3 Max，120 Hz，release 构建。山上保持 600 字，连续完成 6 �
 Rust 版本由 `rust-toolchain.toml` 自动选择。
 
 ```bash
-cargo run --release -- --bench
+cargo run --release --example pile_bench -- --bench
 ```
 
 约 30 秒后自动退出并打印统计。去掉 `--bench` 可以手动点击窗口看效果。

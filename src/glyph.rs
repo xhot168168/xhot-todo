@@ -1,12 +1,17 @@
 //! 把单个字的轮廓转成 SVG。
 //!
-//! GPUI 的 `paint_glyph` 不支持旋转，`paint_svg` 支持，所以字母山里的字都走 SVG。
+//! GPUI 的 `paint_glyph` 不支持旋转，`paint_svg` 支持，所以文字山里的字都走 SVG。
+//! macOS 用 CoreText 取轮廓：新版苹方的字形表无法靠读文件解析。
 
 use std::fmt::Write as _;
-use std::path::Path;
 use std::sync::Arc;
 
-use ttf_parser::{Face, OutlineBuilder};
+#[cfg(target_os = "macos")]
+#[path = "glyph/coretext.rs"]
+mod platform;
+#[cfg(not(target_os = "macos"))]
+#[path = "glyph/font_file.rs"]
+mod platform;
 
 /// 一个字的轮廓。尺寸以 em 为单位，乘以字号就是像素。
 #[derive(Clone, Debug, PartialEq)]
@@ -22,87 +27,65 @@ pub struct Glyph {
     pub top: f32,
 }
 
-pub struct GlyphFont {
-    data: Vec<u8>,
-    index: u32,
-}
+/// 界面字体的半粗体。
+pub struct GlyphFont(platform::Font);
 
 impl GlyphFont {
-    pub fn from_bytes(data: Vec<u8>, index: u32) -> Option<Self> {
-        Face::parse(&data, index).ok()?;
-        Some(Self { data, index })
-    }
-
-    /// 取第一个能用的系统字体。正式版要改为跟随界面字体，这里只为验证。
     pub fn system() -> Option<Self> {
-        const CANDIDATES: &[&str] = &[
-            "/System/Library/Fonts/Hiragino Sans GB.ttc",
-            "/System/Library/Fonts/STHeiti Light.ttc",
-            "C:\\Windows\\Fonts\\msyh.ttc",
-            "C:\\Windows\\Fonts\\simsun.ttc",
-        ];
-        CANDIDATES
-            .iter()
-            .filter(|path| Path::new(path).exists())
-            .find_map(|path| Self::from_bytes(std::fs::read(path).ok()?, 0))
+        platform::Font::system().map(Self)
     }
 
-    /// 取多个字的轮廓。空白、字体里没有的字返回 `None`。
+    /// 取多个字的轮廓。空白和彩色 emoji 返回 `None`。
     pub fn glyphs(&self, text: &str) -> Vec<Option<Glyph>> {
-        let Ok(face) = Face::parse(&self.data, self.index) else {
-            return Vec::new();
-        };
-        text.chars().map(|ch| glyph(&face, ch)).collect()
+        text.chars()
+            .map(|ch| Glyph::new(ch, self.0.outline(ch)?))
+            .collect()
     }
 }
 
-fn glyph(face: &Face, ch: char) -> Option<Glyph> {
-    let id = face.glyph_index(ch)?;
-    let mut path = SvgPath::default();
-    let bounds = face.outline_glyph(id, &mut path)?;
-    let (w, h) = (
-        f32::from(bounds.x_max) - f32::from(bounds.x_min),
-        f32::from(bounds.y_max) - f32::from(bounds.y_min),
-    );
-    if w <= 0. || h <= 0. {
-        return None;
+/// 字体坐标系（y 向上）里的轮廓。
+struct Outline {
+    path: SvgPath,
+    /// 左、下、右、上。
+    bounds: [f32; 4],
+    units_per_em: f32,
+}
+
+impl Glyph {
+    fn new(ch: char, outline: Outline) -> Option<Self> {
+        let [left, bottom, right, top] = outline.bounds;
+        let (w, h) = (right - left, top - bottom);
+        if !(w > 0. && h > 0.) {
+            return None;
+        }
+        // 字体坐标 y 向上，SVG 向下，翻转后把左上角挪到原点。
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}"><path transform="matrix(1 0 0 -1 {} {top})" d="{}"/></svg>"#,
+            -left, outline.path.0
+        );
+        let em = outline.units_per_em;
+        Some(Self {
+            ch,
+            svg: svg.into(),
+            width: w / em,
+            height: h / em,
+            left: left / em,
+            top: top / em,
+        })
     }
-    // 字体坐标 y 向上，SVG 向下，翻转后把左上角挪到原点。
-    let svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}"><path transform="matrix(1 0 0 -1 {} {})" d="{}"/></svg>"#,
-        -f32::from(bounds.x_min),
-        bounds.y_max,
-        path.0
-    );
-    let em = f32::from(face.units_per_em());
-    Some(Glyph {
-        ch,
-        svg: svg.into(),
-        width: w / em,
-        height: h / em,
-        left: f32::from(bounds.x_min) / em,
-        top: f32::from(bounds.y_max) / em,
-    })
 }
 
 #[derive(Default)]
 struct SvgPath(String);
 
-impl OutlineBuilder for SvgPath {
-    fn move_to(&mut self, x: f32, y: f32) {
-        let _ = write!(self.0, "M{x} {y}");
-    }
-    fn line_to(&mut self, x: f32, y: f32) {
-        let _ = write!(self.0, "L{x} {y}");
-    }
-    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
-        let _ = write!(self.0, "Q{x1} {y1} {x} {y}");
-    }
-    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
-        let _ = write!(self.0, "C{x1} {y1} {x2} {y2} {x} {y}");
-    }
-    fn close(&mut self) {
-        self.0.push('Z');
+impl SvgPath {
+    /// 追加一条路径命令，`points` 依次为控制点和终点。
+    fn push(&mut self, command: char, points: &[(f32, f32)]) {
+        self.0.push(command);
+        for (i, (x, y)) in points.iter().enumerate() {
+            let gap = if i == 0 { "" } else { " " };
+            let _ = write!(self.0, "{gap}{x} {y}");
+        }
     }
 }
 
@@ -113,17 +96,31 @@ mod tests {
     #[test]
     fn chinese_and_latin_have_outlines() {
         let font = GlyphFont::system().expect("需要系统中文字体");
-        for glyph in font.glyphs("山A，g") {
-            let glyph = glyph.expect("应有轮廓");
-            assert!(glyph.svg.contains(" d=\"M"), "{}", glyph.ch);
-            assert!(glyph.width > 0. && glyph.width < 1.5);
-            assert!(glyph.height > 0. && glyph.height < 1.5);
+        for (ch, glyph) in "山A，g".chars().zip(font.glyphs("山A，g")) {
+            let glyph = glyph.unwrap_or_else(|| panic!("{ch} 应有轮廓"));
+            assert!(glyph.svg.contains(" d=\"M"), "{ch}");
+            assert!(glyph.width > 0. && glyph.width < 1.5, "{ch}");
+            assert!(glyph.height > 0. && glyph.height < 1.5, "{ch}");
         }
     }
 
     #[test]
-    fn blank_and_missing_are_none() {
+    fn letters_sit_on_the_baseline() {
         let font = GlyphFont::system().expect("需要系统中文字体");
-        assert_eq!(font.glyphs(" \u{10FFFF}"), vec![None, None]);
+        let glyphs = font.glyphs("Hg");
+        let bottom = |i: usize| {
+            let glyph = glyphs[i].as_ref().unwrap();
+            glyph.top - glyph.height
+        };
+        assert!(bottom(0).abs() < 0.02, "H 的底部应贴着基线");
+        assert!(bottom(1) < -0.1, "g 应伸到基线以下");
+    }
+
+    #[test]
+    fn blank_and_emoji_are_none() {
+        let font = GlyphFont::system().expect("需要系统中文字体");
+        assert_eq!(font.glyphs(" "), vec![None]);
+        #[cfg(target_os = "macos")]
+        assert_eq!(font.glyphs("🎉"), vec![None]);
     }
 }

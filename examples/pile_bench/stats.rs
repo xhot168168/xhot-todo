@@ -18,10 +18,6 @@ impl Samples {
         self.0.len()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
     /// 第 `p` 百分位（0 到 100），毫秒。
     pub fn percentile(&self, p: f32) -> f32 {
         let mut sorted = self.0.clone();

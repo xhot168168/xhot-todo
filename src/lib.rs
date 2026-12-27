@@ -1,5 +1,9 @@
-//! 里程碑 1：验证「文字逐字掉落、堆成山」在 GPUI 上可行。
+//! xhot-todo：完成一件事，它的字就掉下来堆成山。
 
 pub mod glyph;
+pub mod i18n;
 pub mod pile;
-pub mod stats;
+pub mod store;
+pub mod theme;
+pub mod ui;
+pub mod week;
