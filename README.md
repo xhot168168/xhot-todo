@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./assets/readme/hero.png" width="100%" alt="XHot Todo：只管今天要做的几件事的桌面待办。做完一件事，文字会掉下来，堆成山。">
+  <img src="./assets/readme/hero.svg" width="100%" alt="XHot Todo：只管今天要做的几件事的桌面待办。动画里勾掉「回复客户邮件」，六个字一个个掉下来，落在文字山上。">
 </p>
 
 <p align="center">
