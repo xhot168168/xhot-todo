@@ -31,12 +31,12 @@ From the title bar you can switch between Chinese and English, light and dark, a
 
 ## Download
 
-The current version is 0.1.1. Click a button to download:
+The current version is 0.1.2. Click a button to download:
 
 <p align="center">
-  <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.1/xhot-todo-0.1.1-macos-apple-silicon.dmg"><img src="./assets/readme/download-macos-apple-silicon-en.svg" width="32%" alt="Download for macOS, Apple silicon, dmg, 3.6 MB"></a>
-  <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.1/xhot-todo-0.1.1-macos-intel.dmg"><img src="./assets/readme/download-macos-intel-en.svg" width="32%" alt="Download for macOS, Intel, dmg, 4.2 MB"></a>
-  <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.1/xhot-todo-0.1.1-windows-x64-setup.exe"><img src="./assets/readme/download-windows-en.svg" width="32%" alt="Download for Windows, 64-bit, exe, 4.5 MB"></a>
+  <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.2/xhot-todo-0.1.2-macos-apple-silicon.dmg"><img src="./assets/readme/download-macos-apple-silicon-en.svg" width="32%" alt="Download for macOS, Apple silicon, dmg, 3.6 MB"></a>
+  <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.2/xhot-todo-0.1.2-macos-intel.dmg"><img src="./assets/readme/download-macos-intel-en.svg" width="32%" alt="Download for macOS, Intel, dmg, 4.2 MB"></a>
+  <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.2/xhot-todo-0.1.2-windows-x64-setup.exe"><img src="./assets/readme/download-windows-en.svg" width="32%" alt="Download for Windows, 64-bit, exe, 4.5 MB"></a>
 </p>
 
 Requires macOS 12 or Windows 10, or later. Not sure which chip your Mac has? Open the Apple menu in the top-left corner and choose “About This Mac”.
@@ -46,14 +46,14 @@ Requires macOS 12 or Windows 10, or later. Not sure which chip your Mac has? Ope
 
 ## Changelog
 
-**0.1.1** (2026-12-27)
+**0.1.2** (2026-12-28)
 
-- The hill of characters pours in from the top when the app opens.
-- Closing the window now hides it, with a new tray icon on Windows. The maximize button is gone and the window has a maximum size.
-- On Windows, the title bar tools moved to the left.
-- On macOS, memory use while the hill and XHot are moving dropped from about 230 MB to about 38 MB (measured on an M3 Max).
+- When the window isn't pinned and you've been away for 15 seconds, it gets sucked into the left or right edge of the screen, leaving only XHot's head peeking out. Click it to bring the window back.
+- XHot's eyes now match the icon: a circle and a check mark. It also drops in from the top on launch and when you switch languages.
+- XHot lifts letters overhead as you type them, including while an input method is composing.
+- Saving is more robust, and memory no longer grows slowly while the window stays hidden.
 
-To upgrade from 0.1.0, quit the app before installing. Your tasks are kept. See the [changelog](./CHANGELOG.en.md) for all versions.
+To upgrade from an earlier version, quit the app before installing. Your tasks are kept. See the [changelog](./CHANGELOG.en.md) for all versions.
 
 ## Sponsor
 

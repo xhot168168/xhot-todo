@@ -2,7 +2,7 @@
 
 [简体中文](./CHANGELOG.md) | English
 
-## Unreleased
+## 0.1.2 · 2026-12-28
 
 - When the window isn't pinned and you've been away for 15 seconds, it gets sucked into the left or right edge of the screen, leaving only XHot's head peeking out. Click it to bring the window back.
 - XHot's eyes now match the icon: a circle and a check mark.

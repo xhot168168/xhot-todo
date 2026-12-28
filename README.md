@@ -31,12 +31,12 @@ XHot Todo 是一个单窗口的桌面待办，支持 macOS 和 Windows，只记�
 
 ## 下载
 
-当前版本 0.1.1，点击按钮直接下载：
+当前版本 0.1.2，点击按钮直接下载：
 
 <p align="center">
-  <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.1/xhot-todo-0.1.1-macos-apple-silicon.dmg"><img src="./assets/readme/download-macos-apple-silicon.svg" width="32%" alt="下载 macOS 版，Apple 芯片，dmg，3.6 MB"></a>
-  <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.1/xhot-todo-0.1.1-macos-intel.dmg"><img src="./assets/readme/download-macos-intel.svg" width="32%" alt="下载 macOS 版，Intel，dmg，4.2 MB"></a>
-  <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.1/xhot-todo-0.1.1-windows-x64-setup.exe"><img src="./assets/readme/download-windows.svg" width="32%" alt="下载 Windows 版，64 位，exe，4.5 MB"></a>
+  <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.2/xhot-todo-0.1.2-macos-apple-silicon.dmg"><img src="./assets/readme/download-macos-apple-silicon.svg" width="32%" alt="下载 macOS 版，Apple 芯片，dmg，3.6 MB"></a>
+  <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.2/xhot-todo-0.1.2-macos-intel.dmg"><img src="./assets/readme/download-macos-intel.svg" width="32%" alt="下载 macOS 版，Intel，dmg，4.2 MB"></a>
+  <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.2/xhot-todo-0.1.2-windows-x64-setup.exe"><img src="./assets/readme/download-windows.svg" width="32%" alt="下载 Windows 版，64 位，exe，4.5 MB"></a>
 </p>
 
 需要 macOS 12 或 Windows 10 及以上。不确定 Mac 是哪种芯片，点屏幕左上角的苹果菜单 →「关于本机」查看。
@@ -46,14 +46,14 @@ XHot Todo 是一个单窗口的桌面待办，支持 macOS 和 Windows，只记�
 
 ## 更新记录
 
-**0.1.1**（2026-12-27）
+**0.1.2**（2026-12-28）
 
-- 打开时，文字山从窗口顶上倒下来。
-- 关闭窗口改为隐藏，Windows 新增托盘图标；去掉最大化按钮，限制窗口最大尺寸。
-- Windows 标题栏的工具移到左侧。
-- macOS 上文字山和 XHot 活动时，内存占用从约 230 MB 降到约 38 MB（在 M3 Max 上测得）。
+- 窗口没有置顶时，离开 15 秒后会吸进屏幕左边或右边，只留 XHot 的头趴在边缘；点它就回来。
+- XHot 的眼睛换成和图标一样的圆圈和勾；打开和切换语言时，它也从顶上掉下来。
+- 只要在输入，XHot 就把字举过头顶，拼音也算。
+- 数据保存更稳妥，修复窗口长时间隐藏后内存慢慢增加。
 
-从 0.1.0 升级，先退出程序再安装，任务数据会保留。所有版本见[更新记录](./CHANGELOG.md)。
+从旧版本升级，先退出程序再安装，任务数据会保留。所有版本见[更新记录](./CHANGELOG.md)。
 
 ## 赞助
 
