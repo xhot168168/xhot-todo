@@ -7,8 +7,7 @@
 <p align="center">
   <a href="#下载">下载</a> ·
   <a href="#怎么用">怎么用</a> ·
-  <a href="#更新记录">更新记录</a> ·
-  <a href="#赞助">赞助</a>
+  <a href="#更新记录">更新记录</a>
 </p>
 
 XHot Todo 是一款桌面待办，支持 macOS 和 Windows，只记当天要做的几件事。
@@ -59,16 +58,6 @@ XHot Todo 是一款桌面待办，支持 macOS 和 Windows，只记当天要做�
 - 数据保存更稳妥，修复窗口长时间隐藏后内存慢慢增加。
 
 [全部版本](./CHANGELOG.md)
-
-## 赞助
-
-XHot Todo 免费、开源、没有广告。喜欢的话，欢迎赞助、点 Star 或推荐给朋友。
-
-<p align="center">
-  <img src="./assets/readme/sponsor-wechat.png" width="300" alt="微信赞助码，收款方 OK XHot。请用微信扫一扫。">
-</p>
-
-<p align="center">微信扫码赞助，谢谢你 🔥</p>
 
 ## 许可
 

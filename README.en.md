@@ -7,8 +7,7 @@
 <p align="center">
   <a href="#download">Download</a> ·
   <a href="#how-to-use">How to use</a> ·
-  <a href="#changelog">Changelog</a> ·
-  <a href="#sponsor">Sponsor</a>
+  <a href="#changelog">Changelog</a>
 </p>
 
 XHot Todo is a desktop to-do list for macOS and Windows, for just the few things you want to do that day.
@@ -59,16 +58,6 @@ Quit the old version before upgrading. Your tasks are kept.
 - Saving is more robust, and memory no longer grows slowly while the window stays hidden.
 
 [All versions](./CHANGELOG.en.md)
-
-## Sponsor
-
-XHot Todo is free and open source, with no ads. If you like it, you can sponsor it, star the repo, or tell a friend.
-
-<p align="center">
-  <img src="./assets/readme/sponsor-wechat.png" width="300" alt="WeChat sponsor code, payable to OK XHot. Scan it with WeChat.">
-</p>
-
-<p align="center">Scan with WeChat to sponsor. Thank you 🔥</p>
 
 ## License
 
