@@ -11,9 +11,9 @@
   <a href="#sponsor">Sponsor</a>
 </p>
 
-XHot Todo is a single-window desktop to-do list for macOS and Windows. It keeps track of just the few things you want to get done on a given day.
+XHot Todo is a desktop to-do list for macOS and Windows, for just the few things you want to do that day.
 
-Check off a task and a line strikes through it from left to right. Its characters drop one by one onto the hill at the bottom of the window, leaving gray text in the list. On top of the hill stands XHot, my original character, who will star in more fun projects to come.
+Check off a task and its letters drop onto the hill at the bottom of the window, where XHot, a little flame, stands on top.
 
 <p align="center">
   <img src="./assets/readme/steps-en.png" width="100%" alt="Finishing a task in three steps: check it off and a line strikes through it; its characters are knocked loose one by one; they pile up on the hill, and you can undo a misclick.">
@@ -21,17 +21,18 @@ Check off a task and a line strikes through it from left to right. Its character
 
 ## How to use
 
-- **Add a task**: click “Add +”, press Enter to save, and keep typing the next one.
-- **Finish a task**: click the circle or the text. Misclicked? Click it again, or use the undo button above XHot's head, and the characters fly back into place.
-- **Change the day**: click a date on the week strip. The ring shows how much of that day is done. Past days are read-only.
-- **Reorder**: press and drag a task up or down.
-- **Play**: stir the hill with your mouse. Left alone, XHot blinks, looks around, and wanders about picking up characters.
+- **Add**: click “Add +” and press Enter to save. XHot holds the letters overhead as you type.
+- **Complete**: click the circle or the text. Click again to undo.
+- **Change the day**: click a date on the week strip. The ring shows that day's progress. Past days are read-only.
+- **Reorder**: drag a task up or down.
+- **Play**: stir the hill with your mouse.
+- **Tuck away**: leave an unpinned window for 15 seconds and it slips into the edge of the screen, with only XHot's head showing. Click it to bring the window back.
 
-From the title bar you can switch between Chinese and English, light and dark, and 8 accent colors, or keep the window on top. Closing the window only hides it: click the Dock icon on macOS or the tray icon on Windows to bring it back.
+Use the title bar to switch between Chinese and English, light and dark, and 8 accent colors, or to pin the window on top. Closing the window only hides it: click the Dock icon (macOS) or tray icon (Windows) to bring it back.
 
 ## Download
 
-The current version is 0.1.2. Click a button to download:
+Current version: 0.1.2
 
 <p align="center">
   <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.2/xhot-todo-0.1.2-macos-apple-silicon.dmg"><img src="./assets/readme/download-macos-apple-silicon-en.svg" width="32%" alt="Download for macOS, Apple silicon, dmg, 3.6 MB"></a>
@@ -39,33 +40,35 @@ The current version is 0.1.2. Click a button to download:
   <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.2/xhot-todo-0.1.2-windows-x64-setup.exe"><img src="./assets/readme/download-windows-en.svg" width="32%" alt="Download for Windows, 64-bit, exe, 4.5 MB"></a>
 </p>
 
-Requires macOS 12 or Windows 10, or later. Not sure which chip your Mac has? Open the Apple menu in the top-left corner and choose “About This Mac”.
+Requires macOS 12 or Windows 10, or later. To check your Mac's chip, open the Apple menu → “About This Mac”.
 
-- **macOS**: the first time, right-click the app and choose “Open”. If macOS still blocks it, go to “System Settings → Privacy & Security” and click “Open Anyway”.
-- **Windows**: if SmartScreen appears, click “More info → Run anyway”.
+If the system blocks the app the first time you open it:
+
+- **macOS**: right-click the app and choose “Open”. If it is still blocked, go to “System Settings → Privacy & Security” and click “Open Anyway”.
+- **Windows**: click “More info → Run anyway”.
+
+Quit the old version before upgrading. Your tasks are kept.
 
 ## Changelog
 
 **0.1.2** (2026-12-28)
 
-- When the window isn't pinned and you've been away for 15 seconds, it gets sucked into the left or right edge of the screen, leaving only XHot's head peeking out. Click it to bring the window back.
-- XHot's eyes now match the icon: a circle and a check mark. It also drops in from the top on launch and when you switch languages.
-- XHot lifts letters overhead as you type them, including while an input method is composing.
+- The window now tucks itself into the edge of the screen when you leave.
+- XHot lifts letters as soon as you type them, including while an input method is composing.
+- XHot has new eyes, and also drops in from the top on launch and when you switch languages.
 - Saving is more robust, and memory no longer grows slowly while the window stays hidden.
 
-To upgrade from an earlier version, quit the app before installing. Your tasks are kept. See the [changelog](./CHANGELOG.en.md) for all versions.
+[All versions](./CHANGELOG.en.md)
 
 ## Sponsor
 
-XHot Todo is free and open source, with no ads.
-
-If it makes crossing things off a little more fun, you're welcome to add some fuel to XHot's fire. Every bit helps keep the project going. Starring the repo or telling a friend helps just as much.
+XHot Todo is free and open source, with no ads. If you like it, you can sponsor it, star the repo, or tell a friend.
 
 <p align="center">
   <img src="./assets/readme/sponsor-wechat.png" width="300" alt="WeChat sponsor code, payable to OK XHot. Scan it with WeChat.">
 </p>
 
-<p align="center">Scan with WeChat. Thank you, the flame will burn a little brighter 🔥.</p>
+<p align="center">Scan with WeChat to sponsor. Thank you 🔥</p>
 
 ## License
 
