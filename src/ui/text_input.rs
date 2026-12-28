@@ -94,14 +94,13 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum InputEvent {
-    Change,
-    /// 一个词写定了：输入法选中了候选字，或直接打字后按了空格、回车。
-    /// 从第几个字开始，一共几个字。
-    Commit {
-        from: usize,
+    /// 第 `old` 几个字换成了 `count` 个新字，还在组字的拼音也算。粘贴的不算 `typed`。
+    Edit {
+        old: Range<usize>,
         count: usize,
+        typed: bool,
     },
     /// 回车。输入法选字时的回车不算。
     Submit,
@@ -121,8 +120,6 @@ pub struct TextInput {
     reversed: bool,
     /// 输入法还没确认的部分。
     composing: Option<Range<usize>>,
-    /// 直接打进来、还没写定的那个词。
-    fresh: Range<usize>,
     /// 为了让光标可见而向左移动的距离。
     scroll: Pixels,
     line: Option<ShapedLine>,
@@ -150,7 +147,6 @@ impl TextInput {
             selection: text.len()..text.len(),
             reversed: false,
             composing: None,
-            fresh: 0..0,
             scroll: px(0.),
             line: None,
             bounds: None,
@@ -174,7 +170,6 @@ impl TextInput {
             self.selection = text.len()..text.len();
             self.reversed = false;
             self.composing = None;
-            self.fresh = 0..0;
             cx.notify();
         }
     }
@@ -301,15 +296,12 @@ impl TextInput {
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.replace_selection(&text, window, cx);
-            self.fresh = 0..0;
+            self.replace(None, &text, false, window, cx);
         }
     }
 
     fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
         if !self.is_composing() {
-            let word = std::mem::take(&mut self.fresh);
-            self.commit(word, cx);
             cx.emit(InputEvent::Submit);
         }
     }
@@ -320,49 +312,32 @@ impl TextInput {
         }
     }
 
-    fn commit(&self, word: Range<usize>, cx: &mut Context<Self>) {
-        // 光标移走后又改过前面的字，记下的位置可能已经对不上。
-        if let Some(text) = self.text.get(word.clone())
-            && !text.trim().is_empty()
-        {
-            cx.emit(InputEvent::Commit {
-                from: self.text[..word.start].chars().count(),
-                count: text.chars().count(),
-            });
-        }
-    }
-
-    /// `range` 刚换成了到 `end` 为止的新文字，看看有没有哪个词写定了。
-    fn follow_word(
+    fn replace(
         &mut self,
-        range: Range<usize>,
-        end: usize,
-        composed: bool,
+        range: Option<Range<usize>>,
+        text: &str,
+        typed: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let word = std::mem::take(&mut self.fresh);
-        let joined = !word.is_empty() && word.end == range.start;
-        let from = if joined { word.start } else { range.start };
-        if end == range.start {
-            // 删字：删的是这个词的末尾就缩短它；取消组字则不影响它。
-            if joined {
-                self.fresh = word;
-            } else if range.end == word.end && range.start > word.start {
-                self.fresh = word.start..range.start;
-            }
-        } else if composed {
-            self.commit(from..end, cx);
-        } else if self.text[range.start..end].trim().is_empty() {
-            if joined {
-                self.commit(word, cx);
-            }
-        } else {
-            self.fresh = from..end;
-        }
+        let range = self.target(range);
+        let end = self.splice(range, text, true, typed, cx);
+        self.selection = end..end;
+        self.reversed = false;
+        self.composing = None;
+        window.notify_text_input_changed(&self.focus);
+        cx.notify();
     }
 
     /// 把 `text` 放到 `range`，返回新文字结束的位置。
-    fn splice(&mut self, range: Range<usize>, text: &str, limited: bool) -> usize {
+    fn splice(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        limited: bool,
+        typed: bool,
+        cx: &mut Context<Self>,
+    ) -> usize {
         let text = text.replace(['\r', '\n', '\t'], " ");
         let text: String = if limited {
             let count = |text: &str| text.graphemes(true).count();
@@ -373,6 +348,19 @@ impl TextInput {
         } else {
             text
         };
+        // 输入法每按一键都会重发整段拼音，只报真正变了的部分。
+        let old = &self.text[range.clone()];
+        let same = old.chars().zip(text.chars()).take_while(|(a, b)| a == b);
+        let same = same.count();
+        let (removed, count) = (old.chars().count() - same, text.chars().count() - same);
+        if removed + count > 0 {
+            let from = self.text[..range.start].chars().count() + same;
+            cx.emit(InputEvent::Edit {
+                old: from..from + removed,
+                count,
+                typed,
+            });
+        }
         let end = range.start + text.len();
         self.text.replace_range(range, &text);
         end
@@ -429,15 +417,7 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let range = self.target(range);
-        let end = self.splice(range.clone(), text, true);
-        self.selection = end..end;
-        self.reversed = false;
-        let composed = self.composing.take().is_some();
-        self.follow_word(range, end, composed, cx);
-        window.notify_text_input_changed(&self.focus);
-        cx.emit(InputEvent::Change);
-        cx.notify();
+        self.replace(range, text, true, window, cx);
     }
 
     fn replace_and_mark_text_in_range(
@@ -451,7 +431,7 @@ impl EntityInputHandler for TextInput {
         let range = self.target(range);
         let start = range.start;
         // 拼音比最后上屏的字长，组字时不限长度，确认时再截。
-        let end = self.splice(range, text, false);
+        let end = self.splice(range, text, false, true, cx);
         self.composing = (end > start).then_some(start..end);
         self.selection = selected.map_or(end..end, |selected| {
             let inner = range_from_utf16(&self.text[start..end], selected);

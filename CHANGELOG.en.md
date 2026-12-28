@@ -2,6 +2,16 @@
 
 [简体中文](./CHANGELOG.md) | English
 
+## Unreleased
+
+- When the window isn't pinned and you've been away for 15 seconds, it gets sucked into the left or right edge of the screen, leaving only XHot's head peeking out. Click it to bring the window back.
+- XHot's eyes now match the icon: a circle and a check mark.
+- XHot also drops in from the top on launch and when you switch languages, landing just ahead of the letters.
+- XHot now lifts letters overhead as you type them, including while an input method is composing, instead of waiting for Space or Enter.
+- A data file that can't be read for the moment is left in place instead of being moved aside as damaged. Changes that failed to save are tried again when you close the window or quit.
+- Fixed memory slowly growing while the window stayed hidden. If you type past midnight, the list moves on to the new day once you finish.
+- Windows: if the tray icon can't be created, closing the window now really quits.
+
 ## 0.1.1 · 2026-12-27
 
 - The hill of characters now pours in from the top when the app opens, just as it does when you switch languages.

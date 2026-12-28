@@ -12,10 +12,10 @@ use crate::i18n::Lang;
 pub use windows::{Tray, show_running};
 
 /// 要关窗口时调用。返回 `true` 表示真的关掉。
-pub fn on_close(window: &Window, cx: &App) -> bool {
+pub fn on_close(window: &Window, tray: Option<&Tray>, cx: &App) -> bool {
     #[cfg(target_os = "macos")]
     {
-        let _ = window;
+        let _ = (window, tray);
         // 测试用的假系统没有实现隐藏。
         if !cfg!(test) {
             cx.hide();
@@ -25,11 +25,12 @@ pub fn on_close(window: &Window, cx: &App) -> bool {
     #[cfg(windows)]
     {
         let _ = cx;
-        windows::on_close(window)
+        // 没有托盘图标就叫不回来，也没处退出，所以真的关掉。
+        tray.is_none() || windows::on_close(window)
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
-        let _ = (window, cx);
+        let _ = (window, tray, cx);
         true
     }
 }
@@ -49,7 +50,6 @@ impl Tray {
 
 #[cfg(windows)]
 mod windows {
-    use std::ptr::null;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -115,7 +115,7 @@ mod windows {
         let (class, title) = (wide(CLASS), wide(APP_NAME));
         // SAFETY: 两个字符串都以 0 结尾，调用期间一直有效。
         let window = unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) };
-        if window.cast_const() != null() {
+        if !window.is_null() {
             show(window);
         }
     }

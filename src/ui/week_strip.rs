@@ -2,7 +2,7 @@
 
 use gpui::{Context, FontWeight, div, prelude::*, px};
 
-use super::widgets::{hover_fill, icon, icon_button, pressable, pressable_on, progress_ring};
+use super::widgets::{hover_fill, icon, pressable, pressable_on, progress_ring, tool};
 use super::{TodoApp, icons};
 use crate::week;
 
@@ -11,7 +11,8 @@ impl TodoApp {
         let theme = &self.theme;
         let texts = self.texts();
         let arrow = |id, data, label, weeks| {
-            icon_button(id, data, label, theme.secondary, theme)
+            tool(id, label, theme)
+                .child(icon(data, 16., theme.secondary))
                 .w(px(22.))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.select(week::shift(this.selected, weeks), cx);

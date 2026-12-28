@@ -8,7 +8,8 @@
 use gpui::{Hsla, TransformationMatrix, radians, rgb, size};
 
 use super::sprite::{Canvas, Sprite, offset};
-use crate::scene::Scene;
+use crate::pile::GRAVITY;
+use crate::scene::{POUR_SPEED, Scene, ease_in_out, mix};
 use crate::theme::{Appearance, Theme};
 
 /// 头部图的边长；火苗在图里占 96%，实际约 36 px 高。
@@ -90,22 +91,23 @@ const RIM_SVG: &str = art!(
     1600,
     r##"<defs><path id="s" d="M512 940C322 940 180 812 180 636 180 500 268 440 262 306 260 272 290 260 314 284 346 318 380 350 410 372 462 322 494 240 480 138 476 98 508 78 538 104 640 200 668 298 732 378 792 452 844 522 844 636 844 812 702 940 512 940Z"/><clipPath id="c"><use href="#s"/></clipPath><filter id="b" filterUnits="userSpaceOnUse" x="62" y="0" width="900" height="1060" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="20"/></filter></defs><g clip-path="url(#c)"><use href="#s" fill="none" stroke="#000" stroke-width="56" filter="url(#b)"/></g>"##
 );
+/// 两只眼睛和 logo 一样：待办圆圈和完成的勾。
 const O_SVG: &str = art!(
-    "48.4 300",
+    "46 300",
     680,
-    r##"<path d="M296.8 640C296.8 601 315 564.6 343.8 544.2 372.6 523.8 407.4 523.8 435.2 544.2 463 564.6 480 601 480 640 480 660.6 463.8 677 444.2 677 424.4 677 408.2 660.6 408.2 640 408.2 624 401.2 610.2 393.4 604.2 385.4 598.2 378.2 598.2 370 604.2 361.8 610.2 354.4 624 354.4 640 354.4 660.6 341.4 677 325.6 677 309.8 677 296.8 660.6 296.8 640ZM354.4 640C354.4 656 361.8 669.8 370 675.8 378.2 681.8 385.4 681.8 393.4 675.8 401.2 669.8 408.2 656 408.2 640 408.2 619.4 424.4 603 444.2 603 463.8 603 480 619.4 480 640 480 679 463 715.4 435.2 735.8 407.4 756.2 372.6 756.2 343.8 735.8 315 715.4 296.8 679 296.8 640 296.8 619.4 309.8 603 325.6 603 341.4 603 354.4 619.4 354.4 640Z"/>"##
+    r##"<circle cx="386" cy="640" r="70" fill="none" stroke="#000" stroke-width="54"/>"##
 );
-const K_SVG: &str = art!(
-    "294 300",
+const CHECK_SVG: &str = art!(
+    "302 300",
     680,
-    r##"<path d="M620.8 571.8C618 594.2 616.4 617.2 616.4 640 616.4 662.8 618 685.8 620.8 708.2 623.2 727.8 609.6 746.2 591.4 750.4 573.2 754.6 556 743.2 552.4 724 547.6 697 544.6 668.4 544.6 640 544.6 611.6 547.6 583 552.4 556 556 536.8 573.2 525.4 591.4 529.6 609.6 533.8 623.2 552.2 620.8 571.8ZM710.2 596C697.4 611.4 683.8 625.2 671.6 637.2 659.4 649.2 648.4 659.4 639.6 667.6 625.2 681.2 603.6 679.8 591 664.6 578.2 649.4 579.6 626 593.8 612.4 603.6 603.2 615 592.6 627.6 580.6 640 568.4 653.6 554.8 666.4 539.8 676.8 527.8 694 530.2 706.2 545.4 718.4 560.6 720.8 583.4 710.2 596ZM639.6 612.4C648.4 620.6 659.4 630.8 671.6 642.8 683.8 654.8 697.4 668.6 710.2 684 720.8 696.6 718.4 719.4 706.2 734.6 694 749.8 676.8 752.2 666.4 740.2 653.6 725.2 640 711.6 627.6 699.4 615 687.4 603.6 676.8 593.8 667.6 579.6 654 578.2 630.6 591 615.4 603.6 600.2 625.2 598.8 639.6 612.4Z"/>"##
+    r##"<path fill="none" stroke="#000" stroke-width="66" stroke-linecap="round" stroke-linejoin="round" d="M556 648 616 716 728 566"/>"##
 );
 const O_SMILE_SVG: &str = art!(
     "48 300",
     680,
     r##"<path fill="none" stroke="#000" stroke-width="62" stroke-linecap="round" d="M316 690Q388 556 460 690"/>"##
 );
-const K_SMILE_SVG: &str = art!(
+const CHECK_SMILE_SVG: &str = art!(
     "296 300",
     680,
     r##"<path fill="none" stroke="#000" stroke-width="62" stroke-linecap="round" d="M564 690Q636 556 708 690"/>"##
@@ -116,10 +118,13 @@ const UNIT: f32 = HEAD / 900.;
 const MIDDLE: (f32, f32) = (512., 510.);
 /// 头和眼睛的图边长多少，内容离图中心最远多少。
 const HEAD_ART: (f32, f32) = (1600., 450.);
-const EYE_ART: (f32, f32) = (680., 145.);
-/// 头的轮廓在脸这一带近似椭圆，这是它的两个半径；眼睛的半宽、半高。
+const EYE_ART: (f32, f32) = (680., 150.);
+/// 头的轮廓在脸这一带近似椭圆，这是它的两个半径。
 const CHEEK: (f32, f32) = (332., 304.);
-const EYE: (f32, f32) = (92., 112.);
+/// 圆圈和勾的横坐标、半宽，以及两只眼睛的半高。
+const O_EYE: (f32, f32) = (386., 97.);
+const CHECK_EYE: (f32, f32) = (642., 119.);
+const EYE_TALL: f32 = 112.;
 /// 眼睛最远到轮廓的几成处，外面是灰边。
 const INSIDE: f32 = 0.94;
 /// 脸画在一个球面上，扭头就是转动这个球。
@@ -288,6 +293,8 @@ pub struct Xhot {
     /// 脚离地面多高。
     lift: f32,
     lift_speed: f32,
+    /// 正从窗口顶上掉下来。
+    falling: bool,
     lean: f32,
     lean_speed: f32,
     stride: f32,
@@ -327,6 +334,12 @@ impl Xhot {
         self.lean_speed = (self.lean_speed + push).clamp(-5., 5.);
     }
 
+    /// 从离地 `top` 的地方掉下来，和倒下来的字一样快。
+    pub fn drop_in(&mut self, top: f32) {
+        (self.lift, self.lift_speed) = (top + 20., -POUR_SPEED);
+        self.falling = true;
+    }
+
     pub fn x(&self) -> f32 {
         self.x
     }
@@ -340,6 +353,10 @@ impl Xhot {
         self.act = Some(0.);
         self.until = if work { CURTAIN } else { PICKING };
         self.start = self.x;
+    }
+
+    pub fn is_falling(&self) -> bool {
+        self.falling
     }
 
     pub fn is_performing(&self) -> bool {
@@ -362,7 +379,10 @@ impl Xhot {
     pub fn update(&mut self, dt: f32, width: f32, scene: &mut Scene) {
         let peak = scene.peak();
         if !self.placed {
-            (self.x, self.goal, self.lift) = (peak.0, peak.0, scene.footing(peak.0));
+            (self.x, self.goal) = (peak.0, peak.0);
+            if !self.falling {
+                self.lift = scene.footing(self.x);
+            }
             self.placed = true;
         }
         // 山静止后再决定去哪，免得搅动时来回跑；表演中途也不走开。
@@ -394,14 +414,25 @@ impl Xhot {
             // 不管为什么走，都侧着脸朝前。
             goal.yaw = gap.signum() * PROFILE;
         }
-        self.raising = goal.hands_up || scene.is_returning() || scene.is_lifting();
+        self.raising = goal.hands_up || self.falling || scene.is_returning() || scene.is_lifting();
         let arms = if self.raising { 1. } else { 0. };
         self.arms += (arms - self.arms).clamp(-dt / 0.22, dt / 0.16);
         self.blink = (self.blink - dt).max(0.);
         self.smile = (self.smile - dt).max(0.);
 
         let ground = scene.footing(self.x);
-        spring(&mut self.lift, &mut self.lift_speed, ground, 260., 32., dt);
+        if self.falling {
+            self.lift_speed -= GRAVITY * dt;
+            self.lift += self.lift_speed * dt;
+            if self.lift <= ground {
+                (self.lift, self.lift_speed) = (ground, 0.);
+                self.falling = false;
+                // 落地时膝盖一弯。
+                self.crouch.speed += 90.;
+            }
+        } else {
+            spring(&mut self.lift, &mut self.lift_speed, ground, 260., 32., dt);
+        }
         spring(&mut self.lean, &mut self.lean_speed, 0., 130., 5.5, dt);
         self.lean = self.lean.clamp(-MAX_LEAN, MAX_LEAN);
 
@@ -528,7 +559,7 @@ impl Xhot {
     }
 
     fn raised(&self) -> f32 {
-        self.arms * self.arms * (3. - 2. * self.arms)
+        ease_in_out(self.arms)
     }
 
     fn bones(&self) -> Bones {
@@ -561,6 +592,7 @@ impl Xhot {
 
     pub fn is_active(&self) -> bool {
         self.act.is_some()
+            || self.falling
             || self.walking
             || self.gait > 0.
             || self.raising
@@ -591,12 +623,19 @@ impl Xhot {
     }
 
     /// 先画身子和四肢，手里的字夹在身子和头之间，不会挡住脸。
-    pub fn paint_body(&self, floor: f32, theme: &Theme, opacity: f32, canvas: &mut Canvas) {
-        self.paint_limbs(&self.bones(), floor, theme.text.opacity(opacity), canvas);
+    pub fn paint_body(&self, floor: f32, theme: &Theme, canvas: &mut Canvas) {
+        self.paint_limbs(&self.bones(), floor, theme.text, canvas);
     }
 
     /// 脚底位于 `(x, floor - lift)` 时的头。
-    pub fn paint_head(&self, floor: f32, theme: &Theme, opacity: f32, canvas: &mut Canvas) {
+    pub fn paint_head(&self, floor: f32, theme: &Theme, canvas: &mut Canvas) {
+        let bones = self.bones();
+        let at = self.in_window(bones.head, floor);
+        self.paint_face(at, self.lean + bones.tilt, 1., theme, canvas);
+    }
+
+    /// 只画一个头，中心在 `at`，放大到 `scale` 倍。
+    pub fn paint_face(&self, at: Spot, angle: f32, scale: f32, theme: &Theme, canvas: &mut Canvas) {
         let dark = theme.appearance == Appearance::Dark;
         let (body, rim, eyes): (Hsla, Hsla, Hsla) = if dark {
             (theme.text, rgb(0x8E8E93).into(), theme.background)
@@ -607,8 +646,6 @@ impl Xhot {
                 rgb(0xFFFFFF).into(),
             )
         };
-        let bones = self.bones();
-        let head = self.in_window(bones.head, floor);
         // 以下巴为轴，把火苗推歪；扭头时脸侧过去，整个头略微收窄。
         let chin = (940. - MIDDLE.1) * UNIT;
         let sway = self.flame.value;
@@ -618,8 +655,9 @@ impl Xhot {
         };
         let narrow = 1. - 0.07 * self.yaw.value.sin().abs();
         let head = TransformationMatrix::unit()
-            .translate(offset(head.0, head.1))
-            .rotate(radians(self.lean + bones.tilt))
+            .translate(offset(at.0, at.1))
+            .rotate(radians(angle))
+            .scale(size(scale, scale))
             .compose(sway);
         let mut layer = |name: &'static str, svg, art: (f32, f32), color: Hsla, place| {
             let art = Sprite {
@@ -628,7 +666,7 @@ impl Xhot {
                 side: art.0 * UNIT,
                 radius: art.1 * UNIT,
             };
-            canvas.sprite(&art, place, color.opacity(opacity));
+            canvas.sprite(&art, place, color);
         };
         let whole = head.scale(size(narrow, 1.));
         layer("xhot/body", BODY_SVG, HEAD_ART, body, whole);
@@ -636,14 +674,17 @@ impl Xhot {
         let smiling = self.smile > 0.;
         let pair = if smiling {
             [
-                ("xhot/smile-o", O_SMILE_SVG, 388.),
-                ("xhot/smile-k", K_SMILE_SVG, 636.),
+                ("xhot/smile-o", O_SMILE_SVG, (388., 103.)),
+                ("xhot/smile-check", CHECK_SMILE_SVG, (636., 103.)),
             ]
         } else {
-            [("xhot/o", O_SVG, 388.4), ("xhot/k", K_SVG, 634.)]
+            [
+                ("xhot/o", O_SVG, O_EYE),
+                ("xhot/check", CHECK_SVG, CHECK_EYE),
+            ]
         };
-        for (name, svg, x) in pair {
-            let eye = Eye::seen(x, self.yaw.value, self.pitch.value, narrow);
+        for (name, svg, side) in pair {
+            let eye = Eye::seen(side, self.yaw.value, self.pitch.value, narrow);
             let squash = if smiling { 1. } else { self.openness() };
             let place = head
                 .translate(offset(eye.at.0, eye.at.1))
@@ -691,8 +732,8 @@ struct Eye {
 }
 
 impl Eye {
-    /// `x` 是这只眼睛正脸时的横坐标，`narrow` 是头此刻收窄到几成。
-    fn seen(x: f32, yaw: f32, pitch: f32, narrow: f32) -> Self {
+    /// `x`、`wide` 是这只眼睛正脸时的横坐标和半宽，`narrow` 是头此刻收窄到几成。
+    fn seen((x, wide): (f32, f32), yaw: f32, pitch: f32, narrow: f32) -> Self {
         let rest = ((x - FACE.0) / FACE_RADIUS).asin();
         let turned = rest + yaw;
         let depth = turned.cos() * pitch.cos();
@@ -705,8 +746,8 @@ impl Eye {
         let keep = {
             let (a, c) = (x.abs() / (CHEEK.0 * narrow), y.abs() / CHEEK.1);
             // 眼睛四角是圆的，按八成算。
-            let b = 0.8 * EYE.0 * scale.0 / (CHEEK.0 * narrow);
-            let d = 0.8 * EYE.1 * scale.1 / CHEEK.1;
+            let b = 0.8 * wide * scale.0 / (CHEEK.0 * narrow);
+            let d = 0.8 * EYE_TALL * scale.1 / CHEEK.1;
             // 解 (ka + b)² + (kc + d)² = INSIDE²
             let (p, q) = (a * a + c * c, a * b + c * d);
             let room = (INSIDE * INSIDE - b * b - d * d).max(0.);
@@ -745,10 +786,6 @@ fn elbow(from: Spot, to: Spot, length: f32, side: f32) -> Spot {
         (from.0 + to.0) / 2. + normal.0 * out * sign,
         (from.1 + to.1) / 2. + normal.1 * out * sign,
     )
-}
-
-fn mix(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
 }
 
 /// 带阻尼的弹簧；足够接近时直接停在目标上，好让画面停止重绘。
@@ -793,6 +830,31 @@ mod tests {
     }
 
     #[test]
+    fn drops_in_ahead_of_the_letters() {
+        let mut scene = Scene::new(380., 720., 3);
+        let mut xhot = Xhot::default();
+        scene.pour_in(crate::i18n::Lang::Zh, 0);
+        xhot.drop_in(720.);
+        let mut time = 0.;
+        let (mut first, mut landed) = (None, None);
+        while time < 12. && (scene.is_active() || xhot.is_active()) {
+            scene.advance(FRAME, &HashMap::new());
+            xhot.update(FRAME, 380., &mut scene);
+            time += FRAME;
+            if scene.letter_count() > 0 {
+                first.get_or_insert(time);
+            }
+            if !xhot.falling {
+                landed.get_or_insert(time);
+            }
+        }
+        let first = first.unwrap();
+        assert!((first - 0.25).abs() < 0.03, "第一个字在 {first} 秒出现");
+        assert!(landed.unwrap() < 0.8);
+        assert!((xhot.lift() - scene.footing(xhot.x())).abs() < 0.1);
+    }
+
+    #[test]
     fn every_gesture_ends() {
         let (mut scene, mut xhot) = stage();
         xhot.blink = BLINK;
@@ -825,7 +887,7 @@ mod tests {
     #[test]
     fn raises_hands_while_letters_are_lifted() {
         let (mut scene, mut xhot) = stage();
-        scene.lift(1, "举起".chars().enumerate(), (190., 400.));
+        scene.lift(1, 0..0, 2, "举起".chars().enumerate(), (190., 400.));
         for _ in 0..30 {
             scene.advance(FRAME, &HashMap::new());
             xhot.update(FRAME, 380., &mut scene);
@@ -935,14 +997,14 @@ mod tests {
 
     #[test]
     fn eyes_turn_like_a_face_on_a_ball() {
-        let rest = Eye::seen(388.4, 0., 0., 1.);
-        assert!((rest.at.0 - (388.4 - MIDDLE.0) * UNIT).abs() < 1e-3);
+        let rest = Eye::seen(O_EYE, 0., 0., 1.);
+        assert!((rest.at.0 - (O_EYE.0 - MIDDLE.0) * UNIT).abs() < 1e-3);
         assert!((rest.scale.0 - 1.).abs() < 1e-3);
         // 向右看：两眼都右移，远的那只更窄。
-        let near = Eye::seen(388.4, 0.7, 0., 1.);
-        let far = Eye::seen(634., 0.7, 0., 1.);
+        let near = Eye::seen(O_EYE, 0.7, 0., 1.);
+        let far = Eye::seen(CHECK_EYE, 0.7, 0., 1.);
         assert!(near.at.0 > rest.at.0 && far.scale.0 < near.scale.0);
-        assert!(Eye::seen(634., 1.4, 0., 1.).opacity == 0.);
+        assert!(Eye::seen(CHECK_EYE, 1.4, 0., 1.).opacity == 0.);
     }
 
     #[test]
@@ -950,10 +1012,11 @@ mod tests {
         for step in 0..400 {
             let yaw = (step % 20) as f32 * 0.12 - 1.14;
             let pitch = (step / 20) as f32 * 0.05 - 0.45;
-            for x in [388.4, 634.] {
-                let eye = Eye::seen(x, yaw, pitch, 0.94);
-                let out = (eye.at.0 / UNIT + MIDDLE.0 - FACE.0).abs() + 0.8 * EYE.0 * eye.scale.0;
-                let down = (eye.at.1 / UNIT + MIDDLE.1 - FACE.1).abs() + 0.8 * EYE.1 * eye.scale.1;
+            for side in [O_EYE, CHECK_EYE] {
+                let eye = Eye::seen(side, yaw, pitch, 0.94);
+                let out = (eye.at.0 / UNIT + MIDDLE.0 - FACE.0).abs() + 0.8 * side.1 * eye.scale.0;
+                let down =
+                    (eye.at.1 / UNIT + MIDDLE.1 - FACE.1).abs() + 0.8 * EYE_TALL * eye.scale.1;
                 let edge = (out / (CHEEK.0 * 0.94)).hypot(down / CHEEK.1);
                 assert!(edge < INSIDE + 1e-3, "yaw {yaw} pitch {pitch} 到了 {edge}");
             }

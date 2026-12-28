@@ -21,17 +21,10 @@ Apple M3 Max，120 Hz，release 构建。山上保持 600 字，连续完成 6 �
 
 每块屏各取一次运行。机器性能较高，低配机器未测。
 
-## 在 Windows 上验证
+## 验证程序
 
-需要 Visual Studio Build Tools（C++ 桌面开发，含 Windows SDK）和 rustup。
-Rust 版本由 `rust-toolchain.toml` 自动选择。
-
-```bash
-cargo run --release --example pile_bench -- --bench
-```
-
-约 30 秒后自动退出并打印统计。去掉 `--bench` 可以手动点击窗口看效果。
-达标线：「低于 60fps 的帧」不超过 1%，「静止后重绘」为 0 次。
+上面的数据来自早期的验证程序 `examples/pile_bench`。正式版的绘制方式已经不同，所以它已删除，
+需要时可从提交 `e53c203` 找回。Windows 的帧率没有用它测过。
 
 ## 留给后续
 

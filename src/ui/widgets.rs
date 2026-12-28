@@ -46,16 +46,6 @@ pub fn pressable_on(
         .child(ripple("ripple", px(corner), wave))
 }
 
-pub fn icon_button(
-    id: impl Into<ElementId>,
-    data: &'static str,
-    label: impl Into<SharedString>,
-    color: Hsla,
-    theme: &Theme,
-) -> Stateful<Div> {
-    tool(id, label, theme).child(icon(data, 16., color))
-}
-
 /// 28 px 见方的按钮，内容居中，由调用方放入。
 pub fn tool(
     id: impl Into<ElementId>,

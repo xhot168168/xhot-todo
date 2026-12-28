@@ -1,6 +1,7 @@
 //! 任务列表：增、删、改、完成。
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -16,8 +17,10 @@ use super::text_input::{InputEvent, TextInput};
 use super::title::{Layer, Title};
 use super::widgets::{Hint, icon, pressable, tool};
 use super::{TodoApp, icons};
+use crate::scene::ease_in_out;
 use crate::store::{MAX_TITLE, Task};
 use crate::theme::{Theme, blend};
+use crate::week;
 
 /// 标题只有一行时的行高。
 pub const ROW: f32 = 40.;
@@ -62,12 +65,6 @@ pub struct Places {
     slides: HashMap<u64, (f32, Instant)>,
 }
 
-/// 慢起慢停。
-pub fn ease(t: f32) -> f32 {
-    let t = t.clamp(0., 1.);
-    t * t * (3. - 2. * t)
-}
-
 impl Places {
     fn height(&self, id: u64) -> f32 {
         self.heights.get(&id).copied().unwrap_or(ROW)
@@ -109,7 +106,7 @@ impl Places {
     /// 这一行此刻离自己的位置多远。
     fn offset(&self, id: u64, now: Instant) -> f32 {
         self.slides.get(&id).map_or(0., |(from, since)| {
-            from * (1. - ease((now - *since).as_secs_f32() / SLIDE))
+            from * (1. - ease_in_out((now - *since).as_secs_f32() / SLIDE))
         })
     }
 
@@ -193,8 +190,9 @@ impl TodoApp {
         let input = cx.new(|cx| TextInput::new(text, MAX_TITLE, cx));
         window.focus(&input.focus_handle(cx), cx);
         let events = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
-            InputEvent::Change => {}
-            InputEvent::Commit { from, count } => this.lift_letters(*from, *count, window, cx),
+            InputEvent::Edit { old, count, typed } => {
+                this.lift_letters(old.clone(), *count, *typed, window, cx)
+            }
             InputEvent::Submit => this.submit_editor(window, cx),
             InputEvent::Cancel => this.close_editor(window, cx),
         });
@@ -212,7 +210,7 @@ impl TodoApp {
         let input = editor.input.clone();
         // 写着写着过了零点：存下这一条就结束，不再往昨天添加。
         if let Target::New(date) = editor.target
-            && date >= self.today
+            && date >= week::today()
             && let Some(id) = self.add(date, input.read(cx).text())
         {
             self.stage.scene.redirect_lifts(NEW_ROW, id);
@@ -229,14 +227,21 @@ impl TodoApp {
         self.store.add(date, title)
     }
 
-    /// 输入框里刚写定的几个字，让 XHot 举起来再送过去。
-    fn lift_letters(&mut self, from: usize, count: usize, window: &Window, cx: &mut Context<Self>) {
+    /// 输入框里的字变了：刚输入的让 XHot 举起来再送过去。
+    fn lift_letters(
+        &mut self,
+        old: Range<usize>,
+        count: usize,
+        typed: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(editor) = &self.editor else { return };
         let text = editor.input.read(cx).text().chars().enumerate();
-        let letters: Vec<_> = text.skip(from).take(count).collect();
+        let letters = text.skip(old.start).take(if typed { count } else { 0 });
         let row = editor.row();
         let height = f32::from(window.viewport_size().height);
-        self.stage.lift(row, letters, height);
+        self.stage.lift(row, old, count, letters, height);
         cx.notify();
     }
 
@@ -312,10 +317,10 @@ impl TodoApp {
 
     /// 和 `id` 一起重新排列的各条任务，按此刻的先后。
     pub(super) fn peers(&self, id: u64) -> Vec<u64> {
-        let done = |id| self.store.tasks().any(|t| t.id == id && t.is_done());
+        let done = self.store.tasks().any(|t| t.id == id && t.is_done());
         let rows = self.listed();
         let ids = rows.iter().filter_map(|row| match row {
-            Listed::Task(task) if task.is_done() == done(id) => Some(task.id),
+            Listed::Task(task) if task.is_done() == done => Some(task.id),
             _ => None,
         });
         ids.collect()
@@ -368,6 +373,7 @@ impl TodoApp {
 
     fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editor = None;
+        self.follow_today(cx);
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -423,6 +429,7 @@ impl TodoApp {
             let _ = this.update(cx, |this, cx| {
                 this.leaving.retain(|task| task.id != id);
                 this.places.forget(id);
+                this.stage.rows.borrow_mut().remove(&id);
                 cx.notify();
             });
         })

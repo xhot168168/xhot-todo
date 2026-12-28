@@ -79,7 +79,7 @@ pub struct Store {
     path: PathBuf,
     data: Data,
     next_id: u64,
-    /// 旧文件读不出又挪不走时不再写入，免得盖掉它。
+    /// 旧文件一时读不出，或损坏了又挪不走时，不再写入，免得盖掉它。
     read_only: bool,
     save_failed: bool,
 }
@@ -97,7 +97,13 @@ impl Store {
         let loaded = match fs::read(&store.path) {
             Ok(bytes) => parse(&bytes),
             Err(error) if error.kind() == io::ErrorKind::NotFound => return (store, None),
-            Err(_) => None,
+            // 没有权限、被别的程序占用等：文件本身可能完好，留在原处，下次打开再读。
+            Err(error) => {
+                eprintln!("读取 {} 失败：{error}", store.path.display());
+                store.read_only = true;
+                store.save_failed = true;
+                return (store, None);
+            }
         };
         if let Some(data) = loaded {
             store.next_id = data.tasks.iter().map(|task| task.id).max().unwrap_or(0) + 1;
@@ -247,6 +253,13 @@ impl Store {
 
     fn task_mut(&mut self, id: u64) -> Option<&mut Task> {
         self.data.tasks.iter_mut().find(|task| task.id == id)
+    }
+
+    /// 上次没存上的话再试一次。
+    pub fn retry(&mut self) {
+        if self.save_failed {
+            self.save();
+        }
     }
 
     fn save(&mut self) {
@@ -474,6 +487,20 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_cannot_be_read_is_left_alone() {
+        let dir = Dir::new("unreadable");
+        // 目录读不出内容，但不是「文件不存在」。
+        let path = dir.0.join("data.json");
+        fs::create_dir(&path).unwrap();
+        let (mut store, backup) = Store::open(&dir.0);
+        assert_eq!(backup, None);
+        store.add(DAY, "存不下").unwrap();
+        store.retry();
+        assert!(store.save_failed());
+        assert!(path.is_dir(), "不应挪走或盖掉");
+    }
+
+    #[test]
     fn broken_settings_do_not_lose_tasks() {
         let dir = Dir::new("settings");
         let mut store = dir.open();
@@ -498,6 +525,8 @@ mod tests {
         assert!(store.save_failed());
         assert_eq!(titles(&store), ["一", "二"], "界面上仍应保留");
         fs::remove_dir(&blocker).unwrap();
+        store.retry();
+        assert_eq!(titles(&dir.open()), ["一", "二"]);
         store.add(DAY, "三").unwrap();
         assert!(!store.save_failed());
         assert_eq!(titles(&dir.open()), ["一", "二", "三"]);

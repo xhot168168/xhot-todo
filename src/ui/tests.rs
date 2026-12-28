@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 
 use gpui::{
-    Entity, EntityInputHandler as _, Modifiers, Pixels, Point, TestAppContext, VisualTestContext,
+    ClipboardItem, Entity, EntityInputHandler as _, Modifiers, Pixels, Point, TestAppContext,
+    VisualTestContext,
 };
 
 use super::*;
@@ -45,6 +46,19 @@ impl<'a> Fixture<'a> {
             .tasks_on(week::today())
             .map(|task| (task.title.clone(), task.is_done()))
             .collect()
+    }
+
+    /// 头缩回去的动画靠屏幕刷新推进，测试里没有，直接关掉。
+    fn close_perch(&mut self) {
+        let main = self.cx.window_handle();
+        self.cx.update(|_, cx| {
+            for window in cx.windows() {
+                if window != main {
+                    let _ = window.update(cx, |_, window, _| window.remove_window());
+                }
+            }
+        });
+        self.cx.run_until_parked();
     }
 
     fn is_editing(&self) -> bool {
@@ -260,7 +274,7 @@ fn finished_tasks_sink_below_open_ones(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn words_are_reported_once_they_are_settled(cx: &mut TestAppContext) {
+fn every_keystroke_is_reported(cx: &mut TestAppContext) {
     use super::text_input::InputEvent;
     use std::{cell::RefCell, rc::Rc};
     let mut it = Fixture::new("words", Settings::default(), cx);
@@ -268,37 +282,40 @@ fn words_are_reported_once_they_are_settled(cx: &mut TestAppContext) {
     let input = it
         .app
         .read_with(it.cx, |app, _| app.editor.as_ref().unwrap().input().clone());
-    let seen: Rc<RefCell<Vec<(usize, usize)>>> = Rc::default();
+    let seen: Rc<RefCell<Vec<_>>> = Rc::default();
     let _events = it.cx.update(|_, cx| {
         let seen = seen.clone();
         cx.subscribe(&input, move |_, event, _| {
-            if let InputEvent::Commit { from, count } = event {
-                seen.borrow_mut().push((*from, *count));
+            if let InputEvent::Edit { old, count, typed } = event {
+                seen.borrow_mut().push((old.clone(), *count, *typed));
             }
         })
     });
-    let compose = |it: &mut Fixture, marked: &str, text: &str| {
-        input.update_in(it.cx, |input, window, cx| {
-            input.replace_and_mark_text_in_range(None, marked, None, window, cx);
-            input.replace_text_in_range(None, text, window, cx);
-        });
-        std::mem::take(&mut *seen.borrow_mut())
-    };
-    assert_eq!(compose(&mut it, "zhou'bao", "周报"), [(0, 2)]);
-    // 直接打的字，按空格才算写定；和选中的候选字连着时一起举。
+    let take = || std::mem::take(&mut *seen.borrow_mut());
     it.cx.simulate_input("v");
-    assert_eq!(compose(&mut it, "ban", "版"), [(2, 2)]);
-    it.cx.simulate_input(" abc");
-    assert!(seen.borrow().is_empty());
+    assert_eq!(take(), [(0..0, 1, true)]);
+    assert!(
+        it.app
+            .read_with(it.cx, |app, _| app.stage.scene.is_lifting()),
+        "打一个字就举"
+    );
+    // 拼音也举，每次只报新打的那个字母；选好后整段换成汉字。
+    input.update_in(it.cx, |input, window, cx| {
+        for marked in ["b", "ba", "ba"] {
+            input.replace_and_mark_text_in_range(None, marked, None, window, cx);
+        }
+        input.replace_text_in_range(None, "版", window, cx);
+    });
+    assert_eq!(take(), [(1..1, 1, true), (2..2, 1, true), (1..3, 1, true)]);
     it.cx.simulate_keystrokes("backspace");
-    it.cx.simulate_input(" ");
-    assert_eq!(std::mem::take(&mut *seen.borrow_mut()), [(5, 2)]);
-    it.cx.simulate_input("ok");
-    it.cx.simulate_keystrokes("enter");
-    assert_eq!(std::mem::take(&mut *seen.borrow_mut()), [(8, 2)]);
-    it.cx.simulate_keystrokes("enter");
-    assert!(seen.borrow().is_empty());
-    assert_eq!(it.saved(), open(&[("周报v版 ab ok", false)]));
+    assert_eq!(take(), [(1..2, 0, true)]);
+    it.cx
+        .write_to_clipboard(ClipboardItem::new_string("贴的".into()));
+    it.cx.dispatch_action(super::text_input::Paste);
+    assert_eq!(take(), [(1..1, 2, false)]);
+    it.cx.simulate_keystrokes("enter enter");
+    assert_eq!(take(), []);
+    assert_eq!(it.saved(), open(&[("v贴的", false)]));
 }
 
 /// 列表里第 `index` 行、从左边数 `x` 处，在窗口里的位置；`down` 是离行顶多远。
@@ -481,4 +498,64 @@ fn the_last_task_clears_the_fade_when_scrolled_to_the_end(cx: &mut TestAppContex
         it.update(|_, _, cx| cx.notify());
     }
     assert_eq!(gap(&it), task_list::SPARE);
+}
+
+#[gpui::test]
+fn writing_past_midnight_then_moves_on_to_the_new_day(cx: &mut TestAppContext) {
+    let mut it = Fixture::new("midnight", Settings::default(), cx);
+    let mut yesterday = week::today();
+    it.update(|app, window, cx| {
+        // 假装这个窗口是昨天打开的，输入框开着过了零点。
+        yesterday = app.today.yesterday().unwrap();
+        (app.today, app.selected) = (yesterday, yesterday);
+        app.start_adding(window, cx);
+        app.follow_today(cx);
+        assert_eq!(app.selected, yesterday, "打字时不换日期");
+    });
+    it.cx.simulate_input("昨晚写的");
+    it.cx.simulate_keystrokes("enter");
+    assert!(!it.is_editing(), "存下这一条就结束");
+    it.update(|app, _, _| {
+        assert_eq!((app.today, app.selected), (week::today(), week::today()));
+        assert_eq!(app.store.tasks_on(yesterday).count(), 1);
+    });
+}
+
+/// 离开前台 `seconds` 秒后，屏幕上一共有几个窗口。
+fn windows_after_leaving(it: &mut Fixture, seconds: u64) -> usize {
+    it.cx.deactivate_window();
+    it.update(|app, _, _| {
+        let past = Instant::now() - Duration::from_secs(seconds);
+        app.left = Some(past);
+        app.stage.set_touched(past);
+    });
+    it.cx.executor().advance_clock(Duration::from_secs(1));
+    it.cx.run_until_parked();
+    it.cx.update(|_, cx| cx.windows().len())
+}
+
+#[gpui::test]
+fn leaving_for_a_while_tucks_the_window_away(cx: &mut TestAppContext) {
+    let mut it = Fixture::new("away", Settings::default(), cx);
+    assert_eq!(windows_after_leaving(&mut it, 14), 1, "还不到 15 秒");
+    let (id, main) = (it.app.entity_id(), it.cx.window_handle());
+    for round in 1..=2 {
+        assert_eq!(windows_after_leaving(&mut it, 15), 2, "第 {round} 轮");
+        // 小窗口绘制时若读了主界面，主界面就被算到它名下，它一关定时任务就全断了。
+        let home = TestAppContext::update(it.cx, |cx| {
+            cx.with_window(id, |window, _| window.window_handle())
+        });
+        assert_eq!(home, Some(main), "第 {round} 轮");
+        it.update(|app, _, cx| app.come_back(cx));
+        it.close_perch();
+        it.app
+            .read_with(it.cx, |app, _| assert!(app.tuck.is_none()));
+    }
+}
+
+#[gpui::test]
+fn a_pinned_window_stays(cx: &mut TestAppContext) {
+    let mut it = Fixture::new("pinned", Settings::default(), cx);
+    it.update(|app, _, _| app.settings.pinned = true);
+    assert_eq!(windows_after_leaving(&mut it, 60), 1);
 }

@@ -12,7 +12,8 @@ use gpui::{
 };
 
 use super::TodoApp;
-use super::task_list::{SLIDE, SPARE, ease};
+use super::task_list::{SLIDE, SPARE};
+use crate::scene::ease_in_out;
 
 /// 鼠标移动多远才算拖动，更近的当作点击。
 const THRESHOLD: f32 = 4.;
@@ -179,7 +180,7 @@ impl TodoApp {
         let mut top = drag.mouse - drag.grab;
         let mut raised = 1.;
         if let Some((from, since)) = drag.released {
-            let t = ease(since.elapsed().as_secs_f32() / SLIDE);
+            let t = ease_in_out(since.elapsed().as_secs_f32() / SLIDE);
             let slot = f32::from(self.list.bounds().top() + self.list.offset().y)
                 + self.top_of(drag.id).unwrap_or(0.);
             top = from + (slot - from) * t;

@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -19,6 +20,7 @@ use super::title::Rows;
 use super::widgets::{Hint, icon, pressable_on};
 use super::xhot::{self, Xhot};
 use super::{TodoApp, icons};
+use crate::i18n::Lang;
 use crate::scene::{PILE_SIZE, Scene, Sprite, falling_count};
 use crate::theme::{Theme, blend};
 
@@ -28,7 +30,6 @@ const UNDO_SIDE: f32 = 28.;
 /// 按钮与火苗尖之间的空隙。
 const UNDO_GAP: f32 = 6.;
 const UNDO_FADE: f32 = 0.18;
-const APPEAR: f32 = 0.3;
 /// 多久没有操作，XHot 开始闲时动作。
 const IDLE: Duration = Duration::from_millis(2500);
 /// 开场时列表底部先让出多高，山堆好后再按实际调整。
@@ -78,8 +79,8 @@ pub struct Stage {
     names: HashMap<usize, SharedString>,
     rings: HashMap<Date, RingShift>,
     last_frame: Option<Instant>,
-    /// XHot 淡入的程度。
-    appeared: f32,
+    /// XHot 开场还没落地。
+    opening: bool,
     /// 底部给山和 XHot 留出的高度。
     reserve: f32,
     /// 正在调整 `reserve`。
@@ -114,7 +115,7 @@ impl Stage {
             names: HashMap::new(),
             rings: HashMap::new(),
             last_frame: None,
-            appeared: 0.,
+            opening: true,
             reserve: FIRST_RESERVE,
             fitting: false,
             layers: None,
@@ -156,8 +157,6 @@ impl Stage {
         self.scene.advance(dt, &self.rows.borrow());
 
         let mut active = self.scene.is_active();
-        self.appeared = (self.appeared + dt / APPEAR).min(1.);
-        active |= self.appeared < 1.;
         let (performing, working) = (self.xhot.is_performing(), self.xhot.is_working());
         self.xhot.update(dt, width, &mut self.scene);
         if performing && !self.xhot.is_performing() {
@@ -166,6 +165,7 @@ impl Stage {
                 self.worked = Some(now);
             }
         }
+        self.opening &= self.xhot.is_falling();
         active |= self.xhot.is_active();
         if self.may_perform() {
             let rested = |at: Instant| at.elapsed() > WORK_EVERY;
@@ -229,7 +229,6 @@ impl Stage {
     fn may_perform(&self) -> bool {
         // 有图层可用时，等换进去再演。
         (self.layered || self.layers.is_none())
-            && self.appeared == 1.
             && self.touched.elapsed() > IDLE
             && self.looked.is_none_or(|at| at.elapsed() > LOOK_EVERY)
             && self.undo_opacity == 0.
@@ -246,7 +245,23 @@ impl Stage {
             && !self.fitting
             && self.scene.is_list_still()
             && !matches!(&*self.hint.borrow(), Some(hint) if hint.is_upgradable())
-            && (self.layered || self.appeared < 1. || !self.scene.is_active())
+            && (self.layered || self.opening || !self.scene.is_active())
+    }
+
+    /// 换上一座 `lang` 的山：XHot 先从顶上掉下来，字紧跟着倒下。
+    pub fn pour(&mut self, lang: Lang, done: usize) {
+        self.touch();
+        self.scene.change_language(lang, done);
+        self.xhot.drop_in(self.scene.floor());
+    }
+
+    pub fn touched(&self) -> Instant {
+        self.touched
+    }
+
+    #[cfg(test)]
+    pub fn set_touched(&mut self, at: Instant) {
+        self.touched = at;
     }
 
     /// 用户有操作：打断闲时动作，重新计时。
@@ -257,8 +272,15 @@ impl Stage {
         self.xhot.interrupt(&mut self.scene);
     }
 
-    /// XHot 把刚写定的字举过头顶，再送到 `row` 那一行。
-    pub fn lift(&mut self, row: u64, letters: Vec<(usize, char)>, height: f32) {
+    /// XHot 把刚输入的字举过头顶，再送到 `row` 那一行。参数同 `Scene::lift`。
+    pub fn lift(
+        &mut self,
+        row: u64,
+        old: Range<usize>,
+        count: usize,
+        letters: impl Iterator<Item = (usize, char)>,
+        height: f32,
+    ) {
         self.touch();
         let mut top = height - self.xhot.lift() - xhot::HEIGHT - 12.;
         if self.undo_opacity > 0. {
@@ -266,7 +288,7 @@ impl Stage {
             top -= UNDO_GAP + UNDO_SIDE;
         }
         let over = (self.xhot.x(), top);
-        self.scene.lift(row, letters.into_iter(), over);
+        self.scene.lift(row, old, count, letters, over);
     }
 
     /// 撤销按钮的中心。
@@ -363,7 +385,6 @@ struct Picture {
     pile: Vec<Shape>,
     carried: Vec<Shape>,
     xhot: Xhot,
-    opacity: f32,
     theme: Theme,
 }
 
@@ -373,11 +394,11 @@ impl Picture {
         for shape in &self.pile {
             shape.paint(theme.text, canvas);
         }
-        self.xhot.paint_body(floor, theme, self.opacity, canvas);
+        self.xhot.paint_body(floor, theme, canvas);
         for shape in &self.carried {
             shape.paint_outlined(theme.text, theme.background, canvas);
         }
-        self.xhot.paint_head(floor, theme, self.opacity, canvas);
+        self.xhot.paint_head(floor, theme, canvas);
     }
 }
 
@@ -385,16 +406,18 @@ impl TodoApp {
     /// 开场：山从顶上倒下来，之后等着开始闲时动作。
     pub(super) fn start_stage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let done = self.done_letters();
-        self.stage.scene.pour_in(self.lang, done);
+        self.stage.pour(self.lang, done);
         self.stage.layers = Layers::attach(window);
         cx.spawn_in(window, async move |this, cx| {
             // 开演后由逐帧重绘接着推进，这里只负责在静止时叫醒它。
             loop {
                 cx.background_executor().timer(IDLE_CHECK).await;
                 let checked = this.update_in(cx, |this, window, cx| {
-                    if this.stage.may_perform() {
+                    // 窗口看不见时没有屏幕刷新，约好的推进只会越攒越多。
+                    if window.is_visible() && this.tuck.is_none() && this.stage.may_perform() {
                         this.wake(window, cx);
                     }
+                    this.watch_away(window, cx);
                 });
                 if checked.is_err() {
                     return;
@@ -554,7 +577,6 @@ impl TodoApp {
             pile: self.stage.shapes(pile),
             carried: self.stage.shapes(carried),
             xhot: self.stage.xhot.clone(),
-            opacity: self.stage.appeared,
             theme: self.theme,
         }
     }

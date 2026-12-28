@@ -6421,11 +6421,11 @@ dependencies = [
 name = "xhot-todo"
 version = "0.1.1"
 dependencies = [
- "anyhow",
  "dirs",
  "embed-resource",
  "gpui",
  "gpui_platform",
+ "image",
  "jiff",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",

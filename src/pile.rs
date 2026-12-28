@@ -13,7 +13,7 @@ pub const MAX_LETTERS: usize = 600;
 const STEP: f32 = 1. / 60.;
 /// 一帧最多补几步。卡顿后宁可慢一点，也不追帧追到更卡。
 const MAX_STEPS_PER_FRAME: u32 = 2;
-const GRAVITY: f32 = 1600.;
+pub const GRAVITY: f32 = 1600.;
 const WALL: f32 = 50.;
 /// 墙的高度，高过任何显示器。
 const WALL_HEIGHT: f32 = 8000.;
@@ -443,28 +443,41 @@ impl Pile {
         })
     }
 
+    /// 没在飞的字：横坐标、半宽、顶边的高度。
+    fn resting(&self) -> impl Iterator<Item = (f32, f32, f32)> + '_ {
+        self.letters.iter().filter_map(|letter| {
+            let body = &self.world.bodies[letter.body];
+            let (at, velocity) = (body.translation(), body.linvel());
+            let resting = !letter.falling && velocity.x.hypot(velocity.y) < 150.;
+            resting.then_some((at.x, letter.size.0 / 2., letter.size.1 / 2. - at.y))
+        })
+    }
+
     /// `x` 两侧 `reach` 以内，山有多高。正在飞的字不算。
     pub fn height_at(&self, x: f32, reach: f32) -> f32 {
-        self.letters
-            .iter()
-            .filter_map(|letter| {
-                let body = &self.world.bodies[letter.body];
-                let at = body.translation();
-                let near = (at.x - x).abs() < reach + letter.size.0 / 2.;
-                let velocity = body.linvel();
-                let resting = !letter.falling && velocity.x.hypot(velocity.y) < 150.;
-                (near && resting).then_some(letter.size.1 / 2. - at.y)
-            })
-            .fold(0., f32::max)
+        self.resting()
+            .filter(|(at, half, _)| (at - x).abs() < reach + half)
+            .fold(0., |height, (_, _, top)| height.max(top))
     }
 
     /// 山最高处的横坐标和高度，按 `reach` 半径取平整的地方。
     pub fn peak(&self, reach: f32) -> (f32, f32) {
         let steps = (self.width / 12.).max(1.) as usize;
-        (0..=steps)
-            .map(|i| i as f32 / steps as f32 * self.width)
-            .filter(|x| (reach * 2.0..=self.width - reach * 2.).contains(x))
-            .map(|x| (x, self.height_at(x, reach)))
+        let gap = self.width / steps as f32;
+        // 每帧要用好几次，所以每个字只看一遍，记到它够得着的几处。
+        let mut heights = vec![0f32; steps + 1];
+        for (at, half, top) in self.resting() {
+            let first = ((at - reach - half) / gap).max(0.).ceil() as usize;
+            let last = ((at + reach + half) / gap).max(0.) as usize;
+            for height in heights.iter_mut().take(last + 1).skip(first) {
+                *height = height.max(top);
+            }
+        }
+        heights
+            .into_iter()
+            .enumerate()
+            .map(|(i, height)| (i as f32 * gap, height))
+            .filter(|(x, _)| (reach * 2.0..=self.width - reach * 2.).contains(x))
             // 一样高时取靠中间的。
             .max_by(|a, b| {
                 let score = |p: &(f32, f32)| p.1 - (p.0 - self.width / 2.).abs() * 0.05;
@@ -553,6 +566,15 @@ mod tests {
         let pile = pile(MAX_LETTERS);
         assert_inside(&pile, W);
         assert!(pile.peak(10.).1 < 360., "山不应超过半个窗口");
+    }
+
+    #[test]
+    fn the_peak_is_the_highest_spot() {
+        let pile = pile(300);
+        let (x, height) = pile.peak(14.);
+        assert!((height - pile.height_at(x, 14.)).abs() < 0.01);
+        let highest = pile.height_at(W / 2., W);
+        assert!(height > highest - 10., "山顶 {height}，最高的字 {highest}");
     }
 
     #[test]

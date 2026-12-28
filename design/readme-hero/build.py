@@ -183,7 +183,7 @@ def build(word):
 <g transform="translate({ROW_X - 4} {ROW_Y})"><path class="line" d="M0 0H{n(width + 8)}" stroke="{DONE}" stroke-width="4"/></g></g>
 <g id="pile" fill="{TEXT}">{"".join(uses)}</g>
 <g id="xhot"><path transform="translate({n(peak_x)} {n(peak_y + 1)})scale({XHOT})" d="{limbs}" fill="none" stroke="{TEXT}" stroke-width="2.2" stroke-linejoin="round"/>
-<g transform="{head}">{fire}<g class="ok" opacity="0" fill="#fff"><g transform="translate(0 640)"><g class="blink"><g transform="translate(0 -640)">{shape("O")}{shape("K")}</g></g></g></g><g class="smile">{recolor(shape("O_SMILE"))}{recolor(shape("K_SMILE"))}</g></g></g>
+<g transform="{head}">{fire}<g class="ok" opacity="0" fill="#fff"><g transform="translate(0 640)"><g class="blink"><g transform="translate(0 -640)">{recolor(shape("O"))}{recolor(shape("CHECK"))}</g></g></g></g><g class="smile">{recolor(shape("O_SMILE"))}{recolor(shape("CHECK_SMILE"))}</g></g></g>
 <g id="falling" fill="{TEXT}">{"".join(black)}</g>
 <g class="hand" opacity="0"><path d="M0 0V31L7.5 24.2 12.6 35.8 18.2 33.4 13.2 22H23.5Z" fill="{TEXT}" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/></g>
 </g></svg>

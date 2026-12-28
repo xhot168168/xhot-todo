@@ -17,7 +17,9 @@ mod icons;
 #[cfg_attr(not(target_os = "macos"), path = "layers/none.rs")]
 mod layers;
 mod limits;
+mod native;
 mod palette;
+mod perch;
 mod pin;
 mod ripple;
 mod sprite;
@@ -40,9 +42,9 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, Context, FocusHandle, KeyBinding, Menu, MenuItem, MouseButton, OsAction, Pixels,
-    ScrollHandle, TitlebarOptions, Window, WindowAppearance, WindowBounds, WindowOptions, actions,
-    div, point, prelude::*, px, size,
+    AnyWindowHandle, App, Bounds, Context, FocusHandle, KeyBinding, Menu, MenuItem, MouseButton,
+    OsAction, Pixels, ScrollHandle, TitlebarOptions, Window, WindowAppearance, WindowBounds,
+    WindowOptions, actions, div, point, prelude::*, px, size,
 };
 use jiff::civil::Date;
 
@@ -82,7 +84,6 @@ pub fn open(store: Store, backup: Option<PathBuf>, cx: &mut App) {
     cx.bind_keys([KeyBinding::new("cmd-h", Hide, None)]);
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &Hide, cx| cx.hide());
-    cx.on_window_closed(|cx, _| cx.quit()).detach();
 
     let (bounds, display_id) = initial_bounds(&store, cx);
     let options = WindowOptions {
@@ -98,6 +99,14 @@ pub fn open(store: Store, backup: Option<PathBuf>, cx: &mut App) {
         ..Default::default()
     };
     let opened = cx.open_window(options, move |window, cx| {
+        // 趴在屏幕边上的小窗口关掉时不退出。
+        let main = window.window_handle().window_id();
+        cx.on_window_closed(move |cx, closed| {
+            if closed == main {
+                cx.quit();
+            }
+        })
+        .detach();
         cx.new(|cx| TodoApp::new(store, backup, window, cx))
     });
     cx.spawn(async move |cx| {
@@ -166,6 +175,11 @@ pub struct TodoApp {
     list: ScrollHandle,
     pending_frame: Option<gpui::Task<()>>,
     stage: stage::Stage,
+    main: AnyWindowHandle,
+    /// 窗口从什么时候起不在前台。
+    left: Option<Instant>,
+    /// 收到屏幕边缘时才有。
+    tuck: Option<perch::Tuck>,
 }
 
 impl TodoApp {
@@ -202,6 +216,9 @@ impl TodoApp {
             list: ScrollHandle::new(),
             pending_frame: None,
             stage: stage::Stage::new(window.viewport_size()),
+            main: window.window_handle(),
+            left: None,
+            tuck: None,
         };
         this.start_stage(window, cx);
         window.focus(&this.focus, cx);
@@ -219,6 +236,13 @@ impl TodoApp {
             this.refresh_theme(cx);
         })
         .detach();
+        // 点程序坞、任务栏或切换程序也能回来。
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.come_back(cx);
+            }
+        })
+        .detach();
         cx.observe_window_bounds(window, |this, window, cx| {
             this.pending_frame = Some(cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(FRAME_DELAY).await;
@@ -226,16 +250,17 @@ impl TodoApp {
             }));
         })
         .detach();
-        // 关窗口和退出都要留住还没回车的文字和窗口位置。
+        // 关窗口和退出都要留住还没回车的文字。
         window.on_window_should_close(cx, {
             let this = cx.weak_entity();
             move |window, cx| {
-                let _ = this.update(cx, |this, cx| this.save_all(window, cx));
-                background::on_close(window, cx)
+                this.update(cx, |this, cx| this.close(window, cx))
+                    .unwrap_or(true)
             }
         });
         cx.on_app_quit(|this, cx| {
             this.save_editor(cx);
+            this.store.retry();
             async {}
         })
         .detach();
@@ -262,6 +287,7 @@ impl TodoApp {
             self.target = target;
             self.theme_shift = Some((self.theme, Instant::now()));
             self.sun_moon.set(appearance == Appearance::Light);
+            self.refresh_perch(cx);
         }
         cx.notify();
     }
@@ -285,7 +311,7 @@ impl TodoApp {
         if lang != self.lang {
             self.lang = lang;
             let done = self.done_letters();
-            self.stage.scene.change_language(lang, done);
+            self.stage.pour(lang, done);
             set_menus(lang, cx);
             if let Some(tray) = &self.tray {
                 tray.set_lang(lang);
@@ -296,14 +322,14 @@ impl TodoApp {
         self.refresh_theme(cx);
     }
 
-    /// 过了零点，正停在「今天」的话跟到新的一天。
+    /// 过了零点，正停在「今天」的话跟到新的一天。正在打字就等写完再说。
     fn follow_today(&mut self, cx: &mut Context<Self>) {
         let today = week::today();
-        if today != self.today {
-            if self.selected == self.today && self.editor.is_none() {
-                self.selected = today;
+        if today != self.today && self.editor.is_none() {
+            let before = std::mem::replace(&mut self.today, today);
+            if self.selected == before {
+                self.select(today, cx);
             }
-            self.today = today;
             cx.notify();
         }
     }
@@ -325,9 +351,12 @@ impl TodoApp {
         }
     }
 
-    fn save_all(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// 要关窗口：先存好。返回 `true` 表示真的关掉，否则只是藏起来。
+    fn close(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         self.save_frame(window, cx);
         self.save_editor(cx);
+        self.store.retry();
+        background::on_close(window, self.tray.as_ref(), cx)
     }
 
     fn save_frame(&mut self, window: &Window, cx: &App) {
@@ -377,8 +406,7 @@ impl Render for TodoApp {
                 this.drop_row(false, cx);
             }))
             .on_action(cx.listener(|this, _: &Close, window, cx| {
-                this.save_all(window, cx);
-                if background::on_close(window, cx) {
+                if this.close(window, cx) {
                     window.remove_window();
                 }
             }))
