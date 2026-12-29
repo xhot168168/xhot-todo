@@ -66,6 +66,13 @@ $app.Refresh()
 Assert (-not $app.HasExited -and $app.MainWindowHandle -ne 0) '再次打开时窗口回来'
 Save-Screen 'reopened.png'
 Assert (@(Get-Process xhot-todo).Count -eq 1) '没有多开一个'
+# 换到别的程序，等它趴到屏幕边缘；看截图里有没有阴影和白线
+$other = Start-Process notepad -PassThru
+Start-Sleep 20
+Save-Screen 'perched.png'
+$app.Refresh()
+Assert (-not $app.HasExited) '离开后仍在运行'
+$other.Kill()
 # 真正退出要从托盘菜单选，脚本里直接结束
 $app.Kill()
 $app.WaitForExit()

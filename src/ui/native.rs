@@ -90,17 +90,19 @@ mod sys {
 
     use gpui::{RenderImage, Window};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows_sys::Win32::Foundation::{HWND, RECT};
+    use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
     use windows_sys::Win32::Graphics::Dwm::{
         DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute,
     };
     use windows_sys::Win32::Graphics::Gdi::{
-        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
-        DeleteDC, DeleteObject, GdiFlush, SelectObject,
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, ClientToScreen, CreateCompatibleDC, CreateDIBSection,
+        DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, SelectObject,
     };
     use windows_sys::Win32::Storage::Xps::{PW_CLIENTONLY, PrintWindow};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetClientRect, IsIconic, IsWindowVisible, SW_RESTORE, SW_SHOWMINNOACTIVE, ShowWindow,
+        GWL_STYLE, GetClientRect, GetWindowLongPtrW, IsIconic, IsWindowVisible, SW_RESTORE,
+        SW_SHOWMINNOACTIVE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW,
+        SetWindowPos, ShowWindow, WS_CAPTION, WS_POPUP,
     };
 
     /// 连 GPU 画的内容一起截，`windows-sys` 没有收录这个常量。
@@ -197,7 +199,32 @@ mod sys {
         }
     }
 
-    pub fn prepare(_: &Window, _: Option<isize>) {}
+    /// 去掉边框：GPUI 建的弹出窗口带着标题栏样式，系统会给它加阴影和顶上一条亮线。
+    pub fn prepare(window: &Window, _: Option<isize>) {
+        let Some(window) = handle(window) else {
+            return;
+        };
+        let (mut area, mut origin) = (RECT::default(), POINT::default());
+        // SAFETY: 句柄来自仍打开着的窗口。
+        unsafe {
+            if GetClientRect(window, &mut area) == 0 || ClientToScreen(window, &mut origin) == 0 {
+                return;
+            }
+            let style = GetWindowLongPtrW(window, GWL_STYLE);
+            let style = style & !(WS_CAPTION as isize) | WS_POPUP as isize;
+            SetWindowLongPtrW(window, GWL_STYLE, style);
+            // 边框没了，窗口缩到原来的内容那么大，内容不动。
+            SetWindowPos(
+                window,
+                null_mut(),
+                origin.x,
+                origin.y,
+                area.right,
+                area.bottom,
+                SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOZORDER,
+            );
+        }
+    }
 }
 
 /// 测试和其他系统：不截图，也就没有变形动画。
