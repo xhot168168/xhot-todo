@@ -31,12 +31,12 @@ Use the title bar to switch between Chinese and English, light and dark, and 8 a
 
 ## Download
 
-Current version: 0.1.2
+Current version: 0.1.3
 
 <p align="center">
-  <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.2/xhot-todo-0.1.2-macos-apple-silicon.dmg"><img src="./assets/readme/download-macos-apple-silicon-en.svg" width="32%" alt="Download for macOS, Apple silicon, dmg, 3.6 MB"></a>
-  <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.2/xhot-todo-0.1.2-macos-intel.dmg"><img src="./assets/readme/download-macos-intel-en.svg" width="32%" alt="Download for macOS, Intel, dmg, 4.2 MB"></a>
-  <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.2/xhot-todo-0.1.2-windows-x64-setup.exe"><img src="./assets/readme/download-windows-en.svg" width="32%" alt="Download for Windows, 64-bit, exe, 4.5 MB"></a>
+  <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.3/xhot-todo-0.1.3-macos-apple-silicon.dmg"><img src="./assets/readme/download-macos-apple-silicon-en.svg" width="32%" alt="Download for macOS, Apple silicon, dmg, 3.6 MB"></a>
+  <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.3/xhot-todo-0.1.3-macos-intel.dmg"><img src="./assets/readme/download-macos-intel-en.svg" width="32%" alt="Download for macOS, Intel, dmg, 4.2 MB"></a>
+  <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.3/xhot-todo-0.1.3-windows-x64-setup.exe"><img src="./assets/readme/download-windows-en.svg" width="32%" alt="Download for Windows, 64-bit, exe, 4.5 MB"></a>
 </p>
 
 Requires macOS 12 or Windows 10, or later. To check your Mac's chip, open the Apple menu → “About This Mac”.
@@ -49,6 +49,10 @@ If the system blocks the app the first time you open it:
 Quit the old version before upgrading. Your tasks are kept.
 
 ## Changelog
+
+**0.1.3** (2026-12-30)
+
+- Windows: no more window shadow or white line on top when XHot is tucked into the edge of the screen.
 
 **0.1.2** (2026-12-28)
 

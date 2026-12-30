@@ -31,12 +31,12 @@ XHot Todo 是一款桌面待办，支持 macOS 和 Windows，只记当天要做�
 
 ## 下载
 
-当前版本 0.1.2：
+当前版本 0.1.3：
 
 <p align="center">
-  <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.2/xhot-todo-0.1.2-macos-apple-silicon.dmg"><img src="./assets/readme/download-macos-apple-silicon.svg" width="32%" alt="下载 macOS 版，Apple 芯片，dmg，3.6 MB"></a>
-  <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.2/xhot-todo-0.1.2-macos-intel.dmg"><img src="./assets/readme/download-macos-intel.svg" width="32%" alt="下载 macOS 版，Intel，dmg，4.2 MB"></a>
-  <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.2/xhot-todo-0.1.2-windows-x64-setup.exe"><img src="./assets/readme/download-windows.svg" width="32%" alt="下载 Windows 版，64 位，exe，4.5 MB"></a>
+  <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.3/xhot-todo-0.1.3-macos-apple-silicon.dmg"><img src="./assets/readme/download-macos-apple-silicon.svg" width="32%" alt="下载 macOS 版，Apple 芯片，dmg，3.6 MB"></a>
+  <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.3/xhot-todo-0.1.3-macos-intel.dmg"><img src="./assets/readme/download-macos-intel.svg" width="32%" alt="下载 macOS 版，Intel，dmg，4.2 MB"></a>
+  <a href="https://github.com/xhot168168/xhot-todo/releases/download/v0.1.3/xhot-todo-0.1.3-windows-x64-setup.exe"><img src="./assets/readme/download-windows.svg" width="32%" alt="下载 Windows 版，64 位，exe，4.5 MB"></a>
 </p>
 
 需要 macOS 12 或 Windows 10 及以上。Mac 的芯片型号可以在苹果菜单 →「关于本机」查看。
@@ -49,6 +49,10 @@ XHot Todo 是一款桌面待办，支持 macOS 和 Windows，只记当天要做�
 升级前先退出旧版本，任务数据会保留。
 
 ## 更新记录
+
+**0.1.3**（2026-12-30）
+
+- Windows：趴在屏幕边缘时，不再有窗口阴影和顶上的白线。
 
 **0.1.2**（2026-12-28）
 

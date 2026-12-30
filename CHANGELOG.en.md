@@ -2,6 +2,10 @@
 
 [简体中文](./CHANGELOG.md) | English
 
+## 0.1.3 · 2026-12-30
+
+- Windows: no more window shadow or white line on top when XHot is tucked into the edge of the screen.
+
 ## 0.1.2 · 2026-12-28
 
 - When the window isn't pinned and you've been away for 15 seconds, it gets sucked into the left or right edge of the screen, leaving only XHot's head peeking out. Click it to bring the window back.
